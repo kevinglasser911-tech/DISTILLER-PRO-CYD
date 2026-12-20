@@ -5,15 +5,16 @@
 struct CydSignals {
   enum : uint8_t { STATUS=1, ALARM=2, CLICK=4, SAVED=8, WARN=16, FLASH=32, SUCCESS=64, EVENTS=128 };
   uint8_t flags=STATUS|CLICK|SAVED|FLASH|SUCCESS, previous=255,mask=255;
-  uint8_t palette=0,preview=0;
-  // Each event uses 3 bits for the melody and 2 bits for DAC attenuation.
-  uint8_t sounds[4]={0,1,2,3};
+  uint8_t palette=0;
+  uint16_t preview=0;
+  // Each event uses 3 bits for the melody and 7 bits for volume (0..100).
+  uint16_t sounds[4]={176,177,178,179};
   TaskHandle_t player=nullptr;
   uint32_t lastAlert=0;
   bool alertPlaying=false;
   int edit=-1;
-  uint8_t draft=0;
-  uint32_t editBase=0;
+  uint16_t draft=0;
+  uint64_t editBase=0;
   bool ledTab=false;
   enum Effect { NONE, PRESS, ACCEPT, TEST_SOUND, TEST_RGB };
   Effect effect=NONE,pending=NONE;
@@ -36,95 +37,135 @@ struct CydSignals {
       palette=(stored>>10)&3;
       if(palette>2)palette=0;
       const uint8_t oldRhythm=(stored>>8)&3;
-      if(oldRhythm==1)sounds[1]=4;
-      if(oldRhythm==2)sounds[1]=5;
-      apply(p.getUInt("signals10",config()));
+      if(oldRhythm==1)sounds[1]=180;
+      if(oldRhythm==2)sounds[1]=181;
+      if(p.isKey("signals10")){
+        const uint32_t v=p.getUInt("signals10",0);
+        const int percent[]={22,39,63,100};
+        flags=uint8_t(v);
+        palette=(v>>8)&3;
+        for(int i=0;i<4;i++){
+          int oldChoice=(v>>(10+5*i))&31;
+          sounds[i]=(oldChoice&7)|(percent[oldChoice>>3]<<3);
+        }
+      }
+      uint64_t saved=p.getULong64("signals12",config());
+      if(validConfig(saved))apply(saved);
       p.end();
     }
     startAudio();
   }
-  static uint8_t soundAt(uint32_t value,int i){
-    return (value>>(10+5*i))&31;
+  static uint16_t soundAt(uint64_t value,int i){
+    return (value>>(10+10*i))&1023;
   }
-  void apply(uint32_t value){
+  static bool validConfig(uint64_t v){
+    if(v>>50 || ((v>>8)&3)>2)return false;
+    for(int i=0;i<4;i++)if(soundAt(v,i)>807)return false;
+    return true;
+  }
+  void apply(uint64_t value){
     flags=uint8_t(value);
     palette=(value>>8)&3;
     for(int i=0;i<4;i++)sounds[i]=soundAt(value,i);
   }
-  uint32_t config() const {
-    uint32_t value=flags | (uint32_t(palette)<<8);
-    for(int i=0;i<4;i++)value|=uint32_t(sounds[i])<<(10+5*i);
+  uint64_t config() const {
+    uint64_t value=flags | (uint32_t(palette)<<8);
+    for(int i=0;i<4;i++)value|=uint64_t(sounds[i])<<(10+10*i);
     return value;
   }
-  bool store(uint32_t next){
+  bool store(uint64_t next){
     if(next==config())return true;
     Preferences prefs;
     if(!prefs.begin("cyd-alert",false))return false;
-    bool ok=prefs.putUInt("signals10",next)==sizeof(next);
+    bool ok=prefs.putULong64("signals12",next)==sizeof(next);
     prefs.end();
     if(ok)apply(next);
     return ok;
   }
+  static void quiet(){
+    gpio_reset_pin(GPIO_NUM_26);
+    gpio_set_level(GPIO_NUM_26,0);
+    gpio_set_direction(GPIO_NUM_26,GPIO_MODE_OUTPUT);
+  }
   void startAudio(){
+    quiet();
+    xTaskCreate(worker,"cydAudio",4608,this,3,&player);
+  }
+  bool openDac(){
     dac_continuous_config_t c={};
-    c.chan_mask=DAC_CHANNEL_MASK_CH1; // GPIO26
-    c.desc_num=6;
-    c.buf_size=512;
-    c.freq_hz=44100;
-    if(dac_continuous_new_channels(&c,&audio)!=ESP_OK){audio=nullptr;return;}
-    if(dac_continuous_enable(audio)==ESP_OK){
-      if(xTaskCreate(worker,"cydAudio",3072,this,2,&player)==pdPASS)return;
-      dac_continuous_disable(audio);
+    c.chan_mask=DAC_CHANNEL_MASK_CH1;
+    c.desc_num=8;
+    c.buf_size=1024;
+    c.freq_hz=88200;
+    if(dac_continuous_new_channels(&c,&audio)==ESP_OK){
+      if(dac_continuous_enable(audio)==ESP_OK)return true;
+      dac_continuous_del_channels(audio);
     }
-    dac_continuous_del_channels(audio);
     audio=nullptr;
+    quiet();
+    return false;
   }
   void play(int choice){
-    if(player)xTaskNotify(player,choice+1,eSetValueWithOverwrite);
+    if(player)xTaskNotify(player,choice<8?0:choice+1,eSetValueWithOverwrite);
   }
   bool writeBlock(uint8_t *block){
     size_t written=0;
-    return dac_continuous_write(audio,block,256,&written,100)==ESP_OK && written==256;
+    return dac_continuous_write(audio,block,512,&written,100)==ESP_OK && written==512;
+  }
+  bool ramp(uint8_t *block,int from,int to){
+    for(int j=0;j<4;j++){
+      for(int i=0;i<512;i++){
+        int n=j*512+i;
+        block[i]=(from*(2047-n)+to*n+1023)/2047;
+      }
+      if(!writeBlock(block))return false;
+    }
+    return true;
   }
   static void worker(void *arg){
     auto &self=*static_cast<CydSignals*>(arg);
-    uint8_t block[256];
-    for(int i=0;i<256;i++)block[i]=(i+1)/2;
-    self.writeBlock(block);
+    uint8_t block[512];
     uint32_t cmd=0;
     for(;;){
       if(!cmd)xTaskNotifyWait(0,UINT32_MAX,&cmd,portMAX_DELAY);
       if(!cmd)continue;
-      const auto &p=phrases[(cmd-1)&7];
-      static const int peaks[]={2,6,16,40};
-      int gain=peaks[(cmd-1)>>3],error=0,prev=0;
+      int choice=cmd-1;
       cmd=0;
-      for(size_t offset=0;offset<p.length;offset+=64){
-        // Four DAC samples per source sample. Carry quantization error
-        // forward so even the quietest decays retain fractional steps.
+      if(!self.openDac())continue;
+      const auto &p=phrases[choice&7];
+      int percent=choice>>3;
+      // Quadratic amplitude. Low bias avoids the midscale DAC transition.
+      int gain=percent*percent+25-(percent+3)/4, bias=8+(gain+249)/250;
+      int error=0,prev=0;
+      bool ok=self.ramp(block,0,bias);
+      for(size_t offset=0;ok && offset<p.length;offset+=64){
         for(int i=0;i<64;i++){
           int next=offset+i<p.length?p.data[offset+i]:0;
-          for(int k=1;k<=4;k++){
-            int v=(prev*(4-k)+next*k)*gain+error;
-            int out=(v+65536+256)/512-128;
-            error=v-out*512;
-            block[4*i+k-1]=128+out;
+          for(int k=1;k<=8;k++){
+            int v=(prev*(8-k)+next*k)*gain+error;
+            int out=(v+256000*64+128000)/256000-64;
+            error=v-out*256000;
+            block[8*i+k-1]=bias+out;
           }
           prev=next;
         }
-        if(!self.writeBlock(block))break;
+        ok=self.writeBlock(block);
         if(xTaskNotifyWait(0,UINT32_MAX,&cmd,0)==pdTRUE)break;
       }
-      int last=int(block[255])-128;
-      for(int i=0;i<256;i++)block[i]=128+last*(255-i)/256;
-      self.writeBlock(block);
+      self.ramp(block,block[511],0);
+      // Drain up to eight 512-sample DMA buffers before releasing GPIO26.
+      vTaskDelay(pdMS_TO_TICKS(55)+1);
+      dac_continuous_disable(self.audio);
+      dac_continuous_del_channels(self.audio);
+      self.audio=nullptr;
+      quiet();
     }
   }
   static uint8_t flashColor(uint8_t color){
     return color==1?5:color==2?7:6;
   }
   void sendState(){
-    String state=String("{\"config\":")+config()+",\"audio\":"+(audio?"true":"false")+"}";
+    String state=String("{\"config\":")+String(config())+",\"audio\":"+(player?"true":"false")+"}";
     webServer.sendHeader("Cache-Control","no-store");
     webServer.send(200,"application/json",state);
   }
@@ -138,8 +179,8 @@ struct CydSignals {
       }
       String action=webServer.arg("action");
       String value=webServer.arg("value");
-      const uint32_t next=value.toInt();
-      if(value!=String(next) || next>=0x40000000UL || ((next>>8)&3)>2){
+      const uint64_t next=strtoull(value.c_str(),nullptr,10);
+      if(value!=String(next) || !validConfig(next)){
         webServer.send(400,"text/plain; charset=utf-8","Проверьте параметры");
         return;
       }
@@ -153,9 +194,8 @@ struct CydSignals {
           return;
         }
         if(page==PAGE_SIGNALS && !screenBlanked && edit<0)draw();
-        saved();
       }else if(action=="sound" || action=="light"){
-        if(currentTopAlertState()!=0 || (action=="sound" && !audio)){
+        if(currentTopAlertState()!=0 || (action=="sound" && !player)){
           webServer.send(409,"text/plain; charset=utf-8","Проверка недоступна. Проверьте тревоги и состояние звука.");
           return;
         }
@@ -221,6 +261,28 @@ struct CydSignals {
     tft.fillRoundRect(257,y+5,44,20,10,on?uiAccent():uiBorder());
     tft.fillCircle(on?291:267,y+15,7,on?uiBg():uiText());
   }
+  void drawVolume(){
+    int pct=draft>>3;
+    char label[32];
+    snprintf(label,sizeof(label),"Громкость   %d%%",pct);
+    tft.fillRect(8,90,304,68,uiBg());
+    uiLabel(12,111,290,label,uiText(),uiBg());
+    for(int i=0;i<2;i++){
+      tft.fillRoundRect(8+266*i,119,38,36,6,uiPanel());
+      uiLabel(20+266*i,143,20,i?"+":"-",uiAccent(),uiPanel());
+    }
+    int w=(200*pct)/100;
+    tft.fillRoundRect(60,134,201,7,3,uiBorder());
+    if(w)tft.fillRect(60,134,w,7,uiAccent());
+    tft.fillCircle(60+w,137,10,uiAccent());
+  }
+  void slide(int x){
+    int pct=constrain((x-60+1)/2,0,100);
+    if(pct==(draft>>3))return;
+    draft=(draft&7)|(pct<<3);
+    lastUiActivity=millis();
+    drawVolume();
+  }
   void drawEditor(){
     const char* titles[]={"КАСАНИЕ","СОХРАНЕНИЕ","ПОРОГ ИЛИ СБОЙ","АВАРИЯ"};
     drawScreenHeader(titles[edit]);
@@ -228,13 +290,7 @@ struct CydSignals {
     uiLabel(20,72,25,"<",uiAccent(),uiPanel());
     uiLabel(80,72,178,phrases[draft&7].name,uiText(),uiPanel());
     uiLabel(284,72,22,">",uiAccent(),uiPanel());
-    uiLabel(12,111,290,"Громкость",uiText(),uiBg());
-    for(int k=0;k<4;k++){
-      bool on=k<=(draft>>3);
-      tft.fillRoundRect(8+77*k,119,73,36,5,on?uiAccent():uiPanel());
-      char n[2]={char('1'+k),0};
-      uiLabel(38+77*k,143,18,n,on?uiBg():uiText(),on?uiAccent():uiPanel());
-    }
+    drawVolume();
     for(int k=0;k<2;k++){
       tft.fillRoundRect(8+154*k,176,150,50,6,uiSelected());
       uiLabel(18+154*k,206,132,k?"Сохранить":"Слушать",uiText(),uiSelected());
@@ -244,23 +300,24 @@ struct CydSignals {
     if(y<37){edit=-1;draw();return;}
     if(x<8||x>=312)return;
     if(y>=45&&y<87){
-      draft=(draft&24)|((draft+(x<160?7:1))&7);
+      draft=(draft&~7)|((draft+(x<160?7:1))&7);
     }else if(y>=119&&y<155){
-      draft=(draft&7)|(((x-8)/77)<<3);
+      slide(60+2*((draft>>3)+(x<48?-1:1)));return;
     }else if(y>=176&&y<226){
       if(x<160){
         if(currentTopAlertState()){uiLabel(10,171,300,"Тест заблокирован",uiText(),uiBg());return;}
+        if(draft<8){uiLabel(10,171,300,"Громкость 0%",uiText(),uiBg());return;}
         preview=draft;pending=TEST_SOUND;
         return;
       }
       if(editBase!=config()){
         edit=-1;draw();drawScreenFooter("Изменено. Откройте снова");return;
       }
-      const unsigned shift=10+5*edit;
-      if(!store((config()&~(31UL<<shift))|(uint32_t(draft)<<shift))){
+      const unsigned shift=10+10*edit;
+      if(!store((config()&~(1023ULL<<shift))|(uint64_t(draft)<<shift))){
         uiLabel(10,171,300,"Ошибка записи",uiText(),uiBg());return;
       }
-      edit=-1;draw();saved();return;
+      edit=-1;draw();return;
     }else return;
     drawEditor();
   }
@@ -278,25 +335,25 @@ struct CydSignals {
   }
   void testButton(){
     tft.fillRoundRect(8,206,304,32,7,uiSelected());
-    uiLabel(23,227,280,ledTab?"Проверить RGB":audio?"Проверить звук":"Звук недоступен",uiText(),uiSelected());
+    uiLabel(23,227,280,ledTab?"Проверить RGB":player?"Проверить звук":"Звук недоступен",uiText(),uiSelected());
   }
   void tap(int x,int y){
     lastUiActivity=millis();screenAutoDim=false;
     if(edit>=0){editTap(x,y);return;}
-    if(y<37){press();page=PAGE_MENU;drawMenu();return;}
+    if(y<37){page=PAGE_MENU;drawMenu();return;}
     if(x<8||x>=312)return;
-    if(y>=39&&y<72){ledTab=x>=160;press();draw();return;}
+    if(y>=39&&y<72){ledTab=x>=160;draw();return;}
     if(y>=206){
       if(currentTopAlertState()!=0){drawScreenFooter("Тревога. Тест заблокирован");return;}
       preview=ledTab?3:sounds[1];
       pending=ledTab?TEST_RGB:TEST_SOUND;testButton();return;
     }
-    if(y<76||y>=204||(!ledTab&&!audio))return;
+    if(y<76||y>=204||(!ledTab&&!player))return;
     int i=(y-76)/32;
     if(!ledTab && x<250){
       edit=i;draft=sounds[i];editBase=config();drawEditor();return;
     }
-    if(store(config()^bitFor(i))){row(i);testButton();saved();return;}
+    if(store(config()^bitFor(i))){row(i);testButton();return;}
     drawScreenFooter("Ошибка записи");
   }
 };

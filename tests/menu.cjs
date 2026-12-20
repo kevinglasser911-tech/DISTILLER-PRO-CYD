@@ -19,21 +19,30 @@ const sig=fs.readFileSync(path+'CydSignals.h','utf8');
 const {samples,names}=require('../tools/sounds.cjs');
 const header=fs.readFileSync(path+'CydPcm.h','utf8');
 assert.equal(samples.length,8);
-const peaks=sig.split('peaks[]={')[1].split('}')[0].split(',').map(Number);
-assert.deepEqual(peaks,[2,6,16,40]);
+const levels=sig.split('percent[]={')[1].split('}')[0].split(',').map(Number);
+assert.deepEqual(levels,[22,39,63,100]);
+assert(sig.includes('choice<8?0:choice+1'));
+assert(sig.includes('dac_continuous_del_channels(self.audio)'));
+for(let i=0;i<4;i++)for(let old=0;old<32;old++){
+ const migrated=(old&7)|(levels[old>>3]<<3);
+ const packed=BigInt(migrated)<<BigInt(10+10*i);
+ assert.equal(Math.floor(Number(packed)/2**(10+10*i))%1024,migrated);
+ assert.equal(migrated&7,old&7);
+}
 samples.forEach((wave,i)=>{
  assert(header.includes('"'+names[i]+'"'));
  assert.deepEqual(header.split('phrase'+i+'[] PROGMEM = {')[1].split('}')[0].trim().slice(0,-1).split(',').map(Number),wave.map(x=>x||0));
  assert(!wave[0]&&!wave.at(-1));
  let last=0;
- for(const gain of peaks){
+ for(let pct=1;pct<=100;pct++){
+  const gain=pct*pct+25-Math.floor((pct+3)/4),bias=8+Math.ceil(gain/250);
   let error=0,prev=0,sum=0;
   for(const next of wave){
-   for(let k=1;k<=4;k++){
-    const v=(prev*(4-k)+next*k)*gain+error;
-    const out=Math.floor((v+65536+256)/512)-128;
-    error=v-out*512;
-    assert(Math.abs(out)<=gain);
+   for(let k=1;k<=8;k++){
+    const v=(prev*(8-k)+next*k)*gain+error;
+    const out=Math.floor((v+256000*64+128000)/256000)-64;
+    error=v-out*256000;
+    assert(out+bias>=0&&out+bias<=255);
     sum+=out*out;
    }
    prev=next;
@@ -62,7 +71,7 @@ for(const [level,period] of [[1,30000],[2,3000]]){
 }
 for(let i=0;i<32;i++)assert.equal(simulate(0,0,0,3,0,0,i,false)[1],i);
 for(let i=0;i<3;i++)assert.equal(simulate(255,0,20,1,0,i,0,false)[0],[6,5,7][i]);
-console.log('Eight PCM sounds, four levels, RGB and alarm priority OK');
+console.log('Eight PCM sounds, 100 levels plus mute, RGB and alarm priority OK');
 const displayHit = new Function('x','y','top','step','height','count',
   'let hit=-1;' +
   code.split('  auto rows=')[1].split('  switch(page)')[0]

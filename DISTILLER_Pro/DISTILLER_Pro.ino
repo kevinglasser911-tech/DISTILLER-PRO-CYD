@@ -74,7 +74,7 @@ static void healthCpuSample(){
 static void healthCpuBegin(){healthCpuSample();}
 static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD11"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD12"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -1761,7 +1761,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD11","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD12","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -2272,6 +2272,12 @@ void updateButton(){
       if(page==PAGE_MENU&&!screenBlanked&&!consumed){
         int id=tileAt(x,y);if(id>=0){drawMenuRow(id,true);deferredDrawn117|=1U<<((y-40)/49*2+(x>=161));}
       }
+    }
+    if(origin==PAGE_SIGNALS && page==origin && cydSignals.edit>=0 &&
+       !screenBlanked && !onlineOtaBusy && x>=48 && x<272 && y>=119 && y<155){
+      consumed=true;
+      cydSignals.slide(px);
+      return;
     }
     if(origin==PAGE_MAIN && !screenBlanked && !consumed && millis()-started>=2500){
       consumed=true;down=false;cydCal.start();return;
@@ -4326,6 +4332,7 @@ void handleWebServer() {
 // SETUP / LOOP
 // ============================================================
 void setup() {
+  CydSignals::quiet();
   healthCpuBegin();
 #if ARDUINO_USB_CDC_ON_BOOT
   Serial.begin(115200);
@@ -4486,7 +4493,7 @@ void loop() {
   sectionStarted = millis();
   menuRenderElapsedMs=0;measuringMenuRender=true;
   if(!onlineOtaBusy && !cydCal.active){
-    if(!screenBlanked&&(buttonClick||buttonHold||touchDelta))cydSignals.press();
+    if(page!=PAGE_SIGNALS&&!screenBlanked&&(buttonClick||buttonHold||touchDelta))cydSignals.press();
     handleMenu();
   }
   cydSignals.tick();

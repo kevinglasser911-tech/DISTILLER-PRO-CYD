@@ -7,7 +7,7 @@ const {chromium}=require('playwright');
  const page=await browser.newPage({viewport:{width:390,height:860}});
  page.setDefaultTimeout(4000);
  page.on('pageerror',e=>console.log(e.message.slice(0,100)));
- let config=109+(1<<15)+(2<<20)+(3<<25);
+ let config=109+176*2**10+313*2**20+506*2**30+803*2**40;
  const actions=[];
  await page.route('**/*',async r=>{
   const req=r.request(),url=new URL(req.url());
@@ -33,15 +33,20 @@ const {chromium}=require('playwright');
  assert(await page.isVisible('#deviceTune0'));
  assert.equal(await page.locator('.soundSlot:visible').count(),1);
  assert.equal(await page.locator('#deviceTune0 option').count(),8);
- assert.equal(await page.textContent('#deviceLevel0Value'),'Очень тихо · 1/4');
+ assert.equal(await page.textContent('#deviceLevel0Value'),'22%');
  for(let i=0;i<4;i++){
    await page.locator('.eventTiles button').nth(i).click();
    assert(await page.isVisible('#deviceTune'+i));
    assert.equal(await page.inputValue('#deviceTune'+i),require('../tools/sounds.cjs').names[i]);
  }
  await page.selectOption('#deviceTune3',{index:7});
- await page.fill('#deviceLevel3','4');
- assert.equal(await page.textContent('#deviceLevel3Value'),'Громко · 4/4');
+ for(const percent of [0,1,7,48,99,100]){
+   await page.fill('#deviceLevel3',String(percent));
+   assert.equal(await page.textContent('#deviceLevel3Value'),percent+'%');
+   assert.equal(await page.isDisabled('.devicePlay[data-event="3"]'),percent===0);
+ }
+ await page.press('#deviceLevel3','ArrowLeft');
+ assert.equal(await page.textContent('#deviceLevel3Value'),'99%');
  await page.click('.signalTabs button:nth-child(3)'); await page.locator('.sound-panel summary').first().click();
  await page.fill('#localLevelalarm','41');
  await page.fill('#soundLevel','78');
@@ -67,7 +72,7 @@ const {chromium}=require('playwright');
  await page.selectOption('#cydColor',{index:1});  await page.click('#cydShow');
  await page.click('#cydSave');
  await page.waitForSelector('#cydControls:enabled');
- assert.equal(config,109+256+(1<<15)+(2<<20)+(31<<25));
+ assert.equal(config,109+256+176*2**10+313*2**20+506*2**30+799*2**40);
  assert.deepEqual(actions,['sound','light','save']);
  config=1;
  await page.click('#cydSave');

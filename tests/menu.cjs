@@ -17,13 +17,26 @@ for(let y=0;y<240;y++)for(let x=0;x<320;x++){
 console.log(count,'grid positions OK');
 const sig=fs.readFileSync(path+'CydSignals.h','utf8');
 let pattern=sig.slice(sig.indexOf('    if(age>=1500'),sig.indexOf('    rgb(light);')).replace(/bool valid=false;[^]*?valid=true;/,'').replace('uint8_t light','let light').replace('bool play','let play').replace('1U<<(age/500)','1<<Math.floor(age/500)');
-let simulate=new Function('flags','level','age','effect','t','valid','const NONE=0,PRESS=1,ACCEPT=2,TEST_SOUND=3,TEST_RGB=4,STATUS=1,ALARM=2,CLICK=4,SAVED=8,WARN=16,FLASH=32,SUCCESS=64,EVENTS=128;'+pattern+';return [light,!!play]');
+const pulses=sig.split('static bool pulse(uint8_t pattern,uint32_t age){')[1].split('}')[0];
+const colors=sig.split('static uint8_t flashColor(uint8_t color){')[1].split('}')[0];
+let simulate=new Function('flags','level','age','effect','t','valid','rhythm=0','palette=0','preview=0',
+  'function pulse(pattern,age){'+pulses+'} function flashColor(color){'+colors+'}'+'const NONE=0,PRESS=1,ACCEPT=2,TEST_SOUND=3,TEST_RGB=4,STATUS=1,ALARM=2,CLICK=4,SAVED=8,WARN=16,FLASH=32,SUCCESS=64,EVENTS=128;'+pattern+';return [light,!!play]');
 for(let flags=0;flags<256;flags++)for(let e=0;e<5;e++)for(let t of [0,219,220,249,250,499,500,2999,3000]){
  assert.deepEqual(simulate(flags,2,0,e,t,true),[(flags&1)&&t%500<250?1:0,!!(flags&2)&&t%3000<220]);
 }
 for(let t of [0,27,28,47,48,105,106,165,166,200]){
  assert.equal(simulate(255,0,t,1,t,true)[1],t<28);
  assert.equal(simulate(255,0,t,2,t,true)[1],t<48||t>=106&&t<166);
+}
+for(let i=0;i<3;i++){
+  assert.equal(simulate(255,0,20,1,0,true,0,i)[0],[6,5,7][i]);
+  assert.equal(simulate(0,0,20,4,0,true,0,0,i)[0],[6,5,7][i]);
+  assert.equal(simulate(255,1,20,4,0,true,0,0,i)[0],3);
+  assert.equal(simulate(0,1,20,3,0,true,0,0,i)[1],false);
+  for(let t=0;t<400;t++){
+    const expected=[t<48||(t>=106&&t<166),t<125,t<55||(t>=120&&t<175)||(t>=240&&t<295)];
+    assert.equal(simulate(0,0,t,3,0,true,0,0,i)[1],expected[i]);
+  }
 }
 console.log('Alarm priority, switches and click patterns OK');
 

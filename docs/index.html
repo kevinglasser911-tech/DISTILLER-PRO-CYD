@@ -1,36 +1,37 @@
 <!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DISTILLER PRO · CYD8 — мониторинг температуры на ESP32</title>
-<meta name="description" content="Установка CYD8 через USB, калибровка дисплея ESP32-2432S028R и схема подключения трёх датчиков DS18B20.">
+<title>DISTILLER PRO · CYD9 — мониторинг температуры на ESP32</title>
+<meta name="description" content="Установка CYD9 через USB, калибровка дисплея ESP32-2432S028R и схема подключения трёх датчиков DS18B20.">
 <meta property="og:image" content="https://kevinglasser911-tech.github.io/DISTILLER-PRO-CYD/cover.png">
 <link rel="stylesheet" href="portal.css">
 </head><body><main>
 <header><a class="brand" href="./">DISTILLER <b>PRO</b></a><nav>
 <a href="#usb">Установка</a><a href="#start">Первый запуск</a><a href="#wiring">Подключение</a><a href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD">GitHub ↗</a></nav></header>
 <section class="hero"><div>
-<div class="eyebrow">ESP32-2432S028R　/　CYD8</div>
+<div class="eyebrow">ESP32-2432S028R　/　CYD9</div>
 <h1>Температура<br>в трёх точках</h1>
 <p>Следите за кубом, колонной и охлаждением на дисплее или телефоне. Задайте пороги для каждого канала и выберите, как плата сообщит о перегреве.</p>
 <div class="buttons"><a class="btn primary" href="#usb">Установить через USB</a><a class="btn" href="https://kevinglasser911-tech.github.io/DISTILLER-PRO/demo/">Открыть демо ↗</a></div>
 <small>Для первого запуска достаточно платы и USB-кабеля.</small></div>
 <figure><img src="cyd-kit.jpg" alt="Двухпортовая плата ESP32-2432S028, кабель USB, шлейф и стилус"><figcaption>ESP32-2432S028 · Два USB-разъёма <a href="https://www.ebay.co.uk/itm/197167870931">Фото ↗</a></figcaption></figure></section>
-<section id="usb"><div class="eyebrow">V1.1.36-CYD8</div><h2>Выберите способ установки</h2>
+<section id="usb"><div class="eyebrow">V1.1.36-CYD9</div><h2>Выберите способ установки</h2>
 <p>Проверьте свою ревизию платы. Нужен классический ESP32 с памятью 4 МБ, дисплеем ST7789 320 × 240 и сенсором XPT2046. Для ESP32-C3 есть <a href="https://kevinglasser911-tech.github.io/DISTILLER-PRO/">отдельная версия</a>.</p>
 <div class="options">
 <article><h3>Обновление с CYD1–7</h3>
 <p>Только для разметки <code>min_spiffs</code> с активным разделом <code>app0</code>. Если вы не знаете разметку, уточните её до записи.</p>
 <ol><li>Скачайте файл приложения.</li><li>Подключите плату по USB и откройте <a href="https://espressif.github.io/esptool-js/">ESP Tool ↗</a>.</li><li>Укажите адрес <code>0x10000</code>. Оставьте Erase all выключенным.</li></ol>
-<a class="btn" href="install/DISTILLER-CYD8.app.bin" download>Скачать app.bin ↓</a></article>
+<a class="btn" href="install/DISTILLER-CYD9.app.bin" download>Скачать app.bin ↓</a></article>
 <article><h3>Первая установка</h3>
 <p>Подключите плату кабелем с передачей данных. Откройте страницу в Chrome или Edge на компьютере.</p>
 <label><input type="checkbox" id="erase"> Я понимаю, что полный образ сотрёт настройки, историю и калибровку.</label>
-<esp-web-install-button manifest="install/manifest.json"><button class="btn primary" slot="activate" id="flash" disabled>Установить CYD8</button><span slot="unsupported">Для записи нужен браузер с Web Serial.</span></esp-web-install-button>
+<esp-web-install-button manifest="install/manifest.json"><button class="btn primary" slot="activate" id="flash" disabled>Установить CYD9</button><span slot="unsupported">Для записи нужен браузер с Web Serial.</span></esp-web-install-button>
 <p id="info" role="status">Загружается модуль установки…</p>
 <p>Нет связи? Удерживайте BOOT, нажмите и отпустите RST, отпустите BOOT и повторите подключение.</p>
-<a href="install/DISTILLER-CYD8.factory.bin" download>Полный образ · 0x0</a> · <a href="install/SHA256SUMS.txt">SHA-256</a>
+<a href="install/DISTILLER-CYD9.factory.bin" download>Полный образ · 0x0</a> · <a href="install/SHA256SUMS.txt">SHA-256</a>
 </article></div></section>
-<details><summary>Как обновиться через Wi-Fi?</summary><p>С CYD1–7 переходите на CYD8 по USB. После установки откройте /panel → Настройки → Обновление. Для ручной установки выберите файл DISTILLER-CYD8.app.bin или приложение более новой версии. Для проверки через GitHub браузеру нужен доступ к интернету и плате одновременно. Перед записью остановите процесс, отключите нагрев и обеспечьте стабильное питание по USB.</p></details>
+<details><summary>Как обновиться через Wi-Fi?</summary><p>С CYD8 установите CYD9 через «Настройки → Обновление». С CYD1–7 переходите на CYD9 по USB. После установки откройте /panel → Настройки → Обновление. Для ручной установки выберите файл DISTILLER-CYD9.app.bin или приложение более новой версии. Для проверки через GitHub браузеру нужен доступ к интернету и плате одновременно. Перед записью остановите процесс, отключите нагрев и обеспечьте стабильное питание по USB.</p></details>
+<details><summary>Как настроить звук и свет на плате?</summary><p>В веб-панели откройте «Настройки → Уведомления → Сигналы на плате». Выберите ритм подтверждения записи (двойной, длинный или тройной) и цвет вспышки при касании (бирюзовый, фиолетовый или белый). Нажмите «Прослушать на плате» или «Проверить цвет», затем «Сохранить на плате». Для чтения изменений с сенсорного экрана нажмите «Обновить». При предупреждении и аварии тесты блокируются.</p></details>
 <section id="start"><h2>Первый запуск</h2><div class="grid">
 <article><h3>01　Экран</h3><p>Коснитесь четырёх мишеней по углам, затем центра. Между нажатиями отпускайте экран. Откройте «Дисплей → Тест касаний». Проверьте, совпадает ли крестик с местом нажатия в центре и у краёв поля.</p></article>
 <article><h3>02　Wi-Fi</h3><p>Подключитесь к THERMO-CONTROL. Оставайтесь в сети без интернета. Откройте <a href="http://192.168.4.1">192.168.4.1</a> и задайте пароль точки доступа.</p></article>
@@ -45,7 +46,7 @@
 <ul class="pins"><li>3V3 · VDD · Питание 3,3 В</li><li>IO27 · DQ / DATA · Общая линия данных 1-Wire</li><li>IO22 или NC · — · Оставьте свободным</li><li>GND · GND · Общая земля</li></ul>
 <ol><li>Отключите USB и любое внешнее питание. Определите выводы каждого датчика по его паспорту. Цвета кабеля у разных производителей отличаются.</li><li>Подключите один DS18B20 по таблице. Установите один резистор 4,7 кОм между IO27 и 3V3. Если на модуле уже есть подтяжка, проверьте её перед установкой дополнительной. Не подавайте 5 В на IO27.</li><li>Для второго и третьего датчиков соедините все VDD с 3V3, все DQ с IO27 и все GND с GND. Оставьте одну общую подтяжку. Изолируйте соединения и проверьте отсутствие замыкания между питанием и землёй.</li><li>Верните питание. В разделе «Датчики» запустите поиск и проверьте число найденных устройств. Слегка согрейте каждый щуп рукой по очереди, чтобы сопоставить показания с каналами.</li><li>Если после подключения осталось «0/0», обесточьте плату и проверьте CN1, общую землю и резистор. Повторите проверку с одним датчиком на коротком проводе.</li></ol>
 </section>
-<footer><a href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD/blob/main/START_RU.txt">Руководство и схема подключения</a> · CYD8</footer>
+<footer><a href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD/blob/main/START_RU.txt">Руководство и схема подключения</a> · CYD9</footer>
 </main><script type="module">
 const info=document.querySelector('#info'),flash=document.querySelector('#flash'),erase=document.querySelector('#erase');
 if(!('serial' in navigator)) info.textContent='Используйте Chrome или Edge на компьютере.';

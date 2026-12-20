@@ -74,7 +74,7 @@ static void healthCpuSample(){
 static void healthCpuBegin(){healthCpuSample();}
 static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD8"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD9"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -769,13 +769,13 @@ uint16_t uiColor(uint16_t c) {
   return tint565(c,level);
 }
 uint16_t uiBg(){if(effectiveTftTheme()>=3)return uiColor(effectiveTftTheme()==3?0x08A4:effectiveTftTheme()==4?0x20C2:0x2125);return uiColor(effectiveTftTheme()==1?0x0000:effectiveTftTheme()==2?0x1082:BLACK);}
-uint16_t uiPanel(){if(effectiveTftTheme()>=3)return uiColor(effectiveTftTheme()==3?0x19C9:effectiveTftTheme()==4?0x3984:0x39E7);return uiColor(effectiveTftTheme()==1?0x0841:effectiveTftTheme()==2?0x2965:PANEL);}
+uint16_t uiPanel(){if(effectiveTftTheme()>=3)return uiColor(effectiveTftTheme()==3?0x19C9:effectiveTftTheme()==4?0x3984:0x39E7);return uiColor(effectiveTftTheme()==1?0x2126:effectiveTftTheme()==2?0x2965:PANEL);}
 uint16_t uiHeader(){if(effectiveTftTheme()>=3)return uiColor(effectiveTftTheme()==3?0x1145:effectiveTftTheme()==4?0x2943:0x2926);return uiColor(effectiveTftTheme()==1?0x0000:effectiveTftTheme()==2?0x18E3:HEADER);}
-uint16_t uiBorder(){return uiColor(effectiveTftTheme()==2?0x630C:BORDER);}
+uint16_t uiBorder(){return uiColor(effectiveTftTheme()==1?0x642F:effectiveTftTheme()==2?0x630C:BORDER);}
 uint16_t uiText(){return uiColor(WHITE);}
 uint16_t uiMuted(){return uiColor(effectiveTftTheme()==2?WHITE:GRAY);}
 uint16_t uiAccent(){return uiColor(screenCfg.accent==1?BLUE:screenCfg.accent==2?YELLOW:CYAN);}
-uint16_t uiSelected(){return uiColor(effectiveTftTheme()==2?0x3289:SELECTED);}
+uint16_t uiSelected(){return uiColor(effectiveTftTheme()==1?0x1B0D:effectiveTftTheme()==2?0x3289:SELECTED);}
 uint16_t uiSeverity(uint8_t state){return uiColor(state==3?RED:state==2||state==4||state==0?ORANGE:GREEN);}
 // Profiler of TFT work executed from encoder navigation.
 static uint32_t menuRenderElapsedMs=0;
@@ -1761,7 +1761,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD8","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD9","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -1781,7 +1781,10 @@ void drawMenuRow(uint8_t index,bool selected){
   int x=6+155*(slot%2),y=40+49*(slot/2);
   uint16_t bg=selected?uiSelected():uiPanel(),c=uiAccent();
   tft.fillRoundRect(x,y,153,46,9,bg);
-  if(selected)tft.drawRoundRect(x,y,153,46,9,c);
+  if(selected || effectiveTftTheme()==1){
+    tft.drawRoundRect(x,y,153,46,9,selected?c:uiBorder());
+    if(selected)tft.drawRoundRect(x+1,y+1,151,44,8,c);
+  }
   if(index==7){
     for(int k=-2;k<=2;k++){int h=10-abs(k)*3;tft.drawFastVLine(x+19+4*k,y+22-h,2*h+1,c);}
   }else drawUiIcon(index==6?3:index==3?7:index,x+19,y+21,c);
@@ -3985,6 +3988,7 @@ void startAccessPoint() {
     const char* headers[] = {"Accept-Encoding", "If-None-Match", "X-Requested-With", "X-Thermo-Key", "X-OTA-Request", "X-OTA-Size", "X-OTA-SHA256", "X-OTA-Version", "X-OTA-Older","Origin","Sec-Fetch-Site"};
     webServer.collectHeaders(headers,sizeof(headers)/sizeof(headers[0]));
     otaRoutes();
+    cydSignals.routes();
     webServer.on("/", HTTP_GET, []() {
       snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/");
       if(!wifiStaConfigured || (wifiAPEnabled && !homeWifiConnectedNow())) {sendSetup122();return;}

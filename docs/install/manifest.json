@@ -1,1 +1,1 @@
-{"name":"DISTILLER PRO CYD","version":"1.1.36-CYD12","builds":[{"chipFamily":"ESP32","parts":[{"path":"DISTILLER-CYD12.factory.bin","offset":0}]}]}
+{"name":"DISTILLER PRO CYD","version":"1.1.36-CYD13","builds":[{"chipFamily":"ESP32","parts":[{"path":"DISTILLER-CYD13.factory.bin","offset":0}]}]}

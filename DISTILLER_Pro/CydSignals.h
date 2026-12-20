@@ -95,8 +95,8 @@ struct CydSignals {
     dac_continuous_config_t c={};
     c.chan_mask=DAC_CHANNEL_MASK_CH1;
     c.desc_num=8;
-    c.buf_size=1024;
-    c.freq_hz=88200;
+    c.buf_size=2048;
+    c.freq_hz=352800;
     if(dac_continuous_new_channels(&c,&audio)==ESP_OK){
       if(dac_continuous_enable(audio)==ESP_OK)return true;
       dac_continuous_del_channels(audio);
@@ -110,13 +110,30 @@ struct CydSignals {
   }
   bool writeBlock(uint8_t *block){
     size_t written=0;
-    return dac_continuous_write(audio,block,512,&written,100)==ESP_OK && written==512;
+    return dac_continuous_write(audio,block,1024,&written,100)==ESP_OK && written==1024;
   }
+  // DAC codes in Q16. Second-order error feedback moves rounding noise
+  // above the audio band. Do not recirculate residuals through silence.
+  struct Shaper {
+    int e1=0,e2=0;
+    uint8_t sample(int x){
+      if((x&65535)==0){e1=e2=0;return x>>16;}
+      int v=x+2*e1-e2;
+      if(x<65536)v=x+e1; // avoid negative codes at the lower rail
+      int q=(v+32768)>>16;
+      e2=e1;
+      e1=v-q*65536;
+      return uint8_t(q);
+    }
+  };
   bool ramp(uint8_t *block,int from,int to){
-    for(int j=0;j<4;j++){
-      for(int i=0;i<512;i++){
-        int n=j*512+i;
-        block[i]=(from*(2047-n)+to*n+1023)/2047;
+    Shaper filter;
+    // Smoothstep, 8192 samples plus an exact final value.
+    for(int j=0;j<8;j++){
+      for(int i=0;i<1024;i++){
+        int n=j*1024+i+1;
+        int curve=int((int64_t(n)*n*(24576-2*n))>>23);
+        block[i]=filter.sample(from+int((int64_t(to-from)*curve)>>16));
       }
       if(!writeBlock(block))return false;
     }
@@ -124,7 +141,7 @@ struct CydSignals {
   }
   static void worker(void *arg){
     auto &self=*static_cast<CydSignals*>(arg);
-    uint8_t block[512];
+    uint8_t block[1024];
     uint32_t cmd=0;
     for(;;){
       if(!cmd)xTaskNotifyWait(0,UINT32_MAX,&cmd,portMAX_DELAY);
@@ -134,27 +151,38 @@ struct CydSignals {
       if(!self.openDac())continue;
       const auto &p=phrases[choice&7];
       int percent=choice>>3;
-      // Quadratic amplitude. Low bias avoids the midscale DAC transition.
-      int gain=percent*percent+25-(percent+3)/4, bias=8+(gain+249)/250;
-      int error=0,prev=0;
+      const int gain=percent*percent+25-(percent+3)/4;
+      // Keep quiet sounds away from large binary transitions in the DAC.
+      const int bias=(gain<=600?12:gain<=1500?24:48)*65536;
+      Shaper filter;
+      int last=bias;
       bool ok=self.ramp(block,0,bias);
-      for(size_t offset=0;ok && offset<p.length;offset+=64){
-        for(int i=0;i<64;i++){
-          int next=offset+i<p.length?p.data[offset+i]:0;
-          for(int k=1;k<=8;k++){
-            int v=(prev*(8-k)+next*k)*gain+error;
-            int out=(v+256000*64+128000)/256000-64;
-            error=v-out*256000;
-            block[8*i+k-1]=bias+out;
+      auto point=[&](size_t i)->int{
+        return i<p.length?int(p.data[i])*gain/125:0;
+      };
+      int a=0,b=0,c=point(0),d=point(1);
+      for(size_t offset=0;ok && offset<p.length;offset+=32){
+        // Cubic interpolation at 4x, then 8 linear steps per segment.
+        for(int i=0;i<32;i++){
+          int u=c-a, v=2*a-5*b+4*c-d, w=3*(b-c)+d-a;
+          for(int k=1;k<=4;k++){
+            int next=bias+b+((k*(16*u+k*(4*v+k*w)))>>7);
+            for(int t=1;t<=8;t++){
+              int x=last+(((next-last)*t)>>3);
+              block[32*i+8*(k-1)+t-1]=filter.sample(x);
+            }
+            last=next;
           }
-          prev=next;
+          a=b;b=c;c=d;d=point(offset+i+2);
         }
         ok=self.writeBlock(block);
         if(xTaskNotifyWait(0,UINT32_MAX,&cmd,0)==pdTRUE)break;
       }
-      self.ramp(block,block[511],0);
-      // Drain up to eight 512-sample DMA buffers before releasing GPIO26.
-      vTaskDelay(pdMS_TO_TICKS(55)+1);
+      self.ramp(block,last,0);
+      memset(block,0,sizeof(block));
+      self.writeBlock(block);
+      // Drain eight buffers (under 24 ms) before disconnecting the DAC.
+      vTaskDelay(pdMS_TO_TICKS(30)+1);
       dac_continuous_disable(self.audio);
       dac_continuous_del_channels(self.audio);
       self.audio=nullptr;

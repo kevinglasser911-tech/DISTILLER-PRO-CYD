@@ -33,24 +33,9 @@ samples.forEach((wave,i)=>{
  assert(header.includes('"'+names[i]+'"'));
  assert.deepEqual(header.split('phrase'+i+'[] PROGMEM = {')[1].split('}')[0].trim().slice(0,-1).split(',').map(Number),wave.map(x=>x||0));
  assert(!wave[0]&&!wave.at(-1));
- let last=0;
- for(let pct=1;pct<=100;pct++){
-  const gain=pct*pct+25-Math.floor((pct+3)/4),bias=8+Math.ceil(gain/250);
-  let error=0,prev=0,sum=0;
-  for(const next of wave){
-   for(let k=1;k<=8;k++){
-    const v=(prev*(8-k)+next*k)*gain+error;
-    const out=Math.floor((v+256000*64+128000)/256000)-64;
-    error=v-out*256000;
-    assert(out+bias>=0&&out+bias<=255);
-    sum+=out*out;
-   }
-   prev=next;
-  }
-  assert(sum>last);
-  last=sum;
- }
+ assert(Math.max(...wave.map(Math.abs))===32256);
 });
+require('./audio.cjs');
 const colors=sig.split('static uint8_t flashColor(uint8_t color){')[1].split('}')[0];
 const pattern=sig.slice(sig.indexOf('    if(age>=1500'),sig.indexOf('    alertPlaying=enabled'))
   .replace(/bool valid=false;[^]*?valid=true;/,'')

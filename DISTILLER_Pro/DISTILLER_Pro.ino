@@ -88,7 +88,7 @@ static void healthCpuSample(){}
 static int healthCpuValue(){return -1;}
 #endif
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD6"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD7"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -401,7 +401,7 @@ unsigned long lastDisplay = 0;
 unsigned long shownTimerSecond = 0xFFFFFFFFUL;
 
 // ---------- СТРАНИЦЫ ----------
-enum Page { PAGE_MAIN, PAGE_MENU, PAGE_SUBMENU, PAGE_ALARM, PAGE_OFFSET, PAGE_MODE, PAGE_BATTERY, PAGE_DISPLAY, PAGE_CHANNEL_DETAIL, PAGE_DISPLAY_GROUP, PAGE_DISPLAY_CHOICE, PAGE_TIMER_RESET, PAGE_SYSTEM_INFO, PAGE_REBOOT, PAGE_SIGNALS };
+enum Page { PAGE_MAIN, PAGE_MENU, PAGE_SUBMENU, PAGE_ALARM, PAGE_OFFSET, PAGE_MODE, PAGE_BATTERY, PAGE_DISPLAY, PAGE_CHANNEL_DETAIL, PAGE_DISPLAY_GROUP, PAGE_DISPLAY_CHOICE, PAGE_TIMER_RESET, PAGE_SYSTEM_INFO, PAGE_REBOOT, PAGE_SIGNALS, PAGE_DISPLAY_TOUCH };
 Page page = PAGE_MAIN;
 DeferredPagePaint deferredPaint = PAINT_NONE;
 uint8_t deferredRow = 0;
@@ -417,7 +417,7 @@ int menuTop = 0;
 int submenuPosition = 0;
 int submenuTop = 0;
 uint8_t batteryMenuItem = 0;
-uint8_t displayMenuItem = 0; // 0..3 разделы, 4 калибровка
+uint8_t displayMenuItem = 0;
 uint8_t displayGroup = 0; // оформление / карточки / поведение / индикаторы
 uint8_t displayGroupItem = 0; // 0..3 опции, 4 назад
 uint8_t displayChoiceOption = 0;
@@ -1775,7 +1775,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD6","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD7","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -2039,12 +2039,21 @@ void finishBatteryEdit(bool save){
 #define DISPLAY_OPTIONS 16
 #define DISPLAY_GROUP_COUNT 4
 #define DISPLAY_GROUP_ROWS 5
-#define DISPLAY_HUB_ROWS 5
+constexpr uint8_t DISPLAY_CALIBRATE_ROW = DISPLAY_GROUP_COUNT;
+constexpr uint8_t DISPLAY_TOUCH_ROW = DISPLAY_CALIBRATE_ROW + 1;
+constexpr uint8_t DISPLAY_HUB_ROWS = DISPLAY_TOUCH_ROW + 1;
+constexpr int DISPLAY_HUB_TOP = 39;
+constexpr int DISPLAY_HUB_STEP = 28;
+constexpr int DISPLAY_HUB_HEIGHT = 26;
+constexpr int DISPLAY_GROUP_TOP = 44;
+constexpr int DISPLAY_GROUP_STEP = 33;
+constexpr int DISPLAY_GROUP_HEIGHT = 30;
+constexpr int DISPLAY_CHOICE_TOP = 40;
 const char *displayLabels[DISPLAY_OPTIONS]={"ТЕМА","АКЦЕНТ","ВИД КАРТОЧЕК","ЯРКОСТЬ ЦВЕТОВ",
   "АВТОЗАТЕМНЕНИЕ","ГАСИТЬ ЭКРАН","АВТОВОЗВРАТ","РАЗМЕР ЦИФР","ЧИСЛО КАРТОЧЕК",
   "ОСНОВНОЙ КАНАЛ","ПОКАЗЫВАТЬ IP","ЗНАЧОК WI-FI","АККУМУЛЯТОР","ТАЙМЕР","МИГАНИЕ АВАРИИ","АНИМАЦИИ"};
 const char *displayGroups[4]={"ОФОРМЛЕНИЕ","КАРТОЧКИ","ПОВЕДЕНИЕ","ИНДИКАТОРЫ"};
-const char *displayGroupHints[4]={"Цвета и плавность","Вид и число","Затемнение и сон","Строка состояния"};
+const char *displayGroupHints[4]={"Тема и цвета","Вид и цифры","Сон и возврат","Wi-Fi, заряд, IP"};
 // Каждая группа содержит ровно 4 настройки + очевидный НАЗАД.
 const uint8_t displayGroupOptions[4][4]={
   {0,1,3,15},   // тема, акцент, яркость, анимации
@@ -2134,18 +2143,22 @@ void finishDisplayEdit(){page=PAGE_MENU;drawMenu();}
 void drawDisplayRow(uint8_t i,bool selected){
   MenuRenderScope _menuPaint;
   if(i>=DISPLAY_HUB_ROWS)return;
-  const int y=40+i*34;uint16_t bg=selected?uiSelected():uiPanel();
-  tft.fillRoundRect(10,y,300,31,6,bg);tft.drawRoundRect(10,y,300,31,6,selected?uiAccent():uiBorder());
-  if(selected)tft.fillRoundRect(11,y+5,3,16,1,uiAccent());
-  const char *label=i<4?displayGroups[i]:"КАЛИБРОВКА";
-  uiLabel(22,y+18,163,label,selected?uiAccent():uiText(),bg);
-  uiLabel(189,y+18,111,i<4?displayGroupHints[i]:"5 точек",i<4?uiMuted():uiAccent(),bg);
+  const int y=DISPLAY_HUB_TOP+i*DISPLAY_HUB_STEP;uint16_t bg=selected?uiSelected():uiPanel();
+  tft.fillRoundRect(10,y,300,DISPLAY_HUB_HEIGHT,5,bg);
+  tft.drawRoundRect(10,y,300,DISPLAY_HUB_HEIGHT,5,selected?uiAccent():uiBorder());
+  const bool group=i<DISPLAY_GROUP_COUNT;
+  const bool calibrate=i==DISPLAY_CALIBRATE_ROW;
+  const char *label=group?displayGroups[i]:calibrate?"КАЛИБРОВКА":"ТЕСТ КАСАНИЙ";
+  const char *hint=group?displayGroupHints[i]:calibrate?"5 точек":"Проверка";
+  uiLabel(20,y+18,155,label,selected?uiAccent():uiText(),bg);
+  uiLabel(180,y+18,108,hint,uiMuted(),bg);
+  uiLabel(293,y+18,13,">",uiAccent(),bg);
 }
 void drawDisplayPage(){
   MenuRenderScope _menuPaint;
-  drawScreenHeader("НАСТРОЙКИ ДИСПЛЕЯ");
+  drawScreenHeader("ДИСПЛЕЙ");
   queuePaint(PAINT_DISPLAY);
-  drawScreenFooter("Для выхода нажмите Назад");
+  drawScreenFooter("Выберите раздел");
 }
 void moveDisplaySelection(uint8_t old){
   drawDisplayRow(old,false);drawDisplayRow(displayMenuItem,true);
@@ -2153,9 +2166,9 @@ void moveDisplaySelection(uint8_t old){
 void drawDisplayGroupRow(uint8_t i,bool selected){
   MenuRenderScope _menuPaint;
   if(i>=DISPLAY_GROUP_ROWS)return;
-  int y=44+i*33;uint16_t bg=selected?uiSelected():uiPanel();
-  tft.fillRoundRect(10,y,300,30,6,bg);
-  tft.drawRoundRect(10,y,300,30,6,selected?uiAccent():uiBorder());
+  int y=DISPLAY_GROUP_TOP+i*DISPLAY_GROUP_STEP;uint16_t bg=selected?uiSelected():uiPanel();
+  tft.fillRoundRect(10,y,300,DISPLAY_GROUP_HEIGHT,6,bg);
+  tft.drawRoundRect(10,y,300,DISPLAY_GROUP_HEIGHT,6,selected?uiAccent():uiBorder());
   if(i==4){uiLabel(22,y+20,264,"НАЗАД",selected?uiAccent():uiText(),bg);return;}
   uint8_t option=displayGroupOptions[displayGroup][i];
   uiLabel(20,y+20,203,displayLabels[option],selected?uiText():uiMuted(),bg);
@@ -2166,13 +2179,14 @@ void drawDisplayGroup(){
   MenuRenderScope _menuPaint;
   drawScreenHeader(displayGroups[displayGroup]);
   queuePaint(PAINT_DISPLAY_GROUP);
-  drawScreenFooter("Нажать: выбрать   НАЗАД: разделы");
+  drawScreenFooter("Значения сохраняются сразу");
 }
+static int displayChoiceStep(int count){return min(50,198/count);}
 void drawDisplayChoiceRow(uint8_t i,bool selected){
   MenuRenderScope _menuPaint;
   const uint8_t n=displayOptionChoices(displayChoiceOption);
   if(i>n)return;
-  const int h=min(50,198/(n+1))-3;int y=40+i*(h+3);uint16_t bg=selected?uiSelected():uiPanel();
+  const int h=displayChoiceStep(n+1)-3;int y=DISPLAY_CHOICE_TOP+i*(h+3);uint16_t bg=selected?uiSelected():uiPanel();
   tft.fillRoundRect(10,y,300,h,6,bg);
   tft.drawRoundRect(10,y,300,h,6,selected?uiAccent():uiBorder());
   if(i==n){uiLabel(35,y+h/2+5,230,"НАЗАД БЕЗ ИЗМЕНЕНИЙ",selected?uiAccent():uiText(),bg);return;}
@@ -2193,6 +2207,22 @@ void drawDisplayChoice(){
   drawScreenHeader(displayLabels[displayChoiceOption]);
   queuePaint(PAINT_DISPLAY_CHOICE);
 
+}
+
+void drawDisplayTouch(){
+  drawScreenHeader("ТЕСТ КАСАНИЙ");
+  tft.drawRoundRect(5,40,310,167,5,uiBorder());
+  drawScreenFooter("Коснитесь поля");
+}
+void markDisplayTouch(int x,int y){
+  const int mx=constrain(x,14,305),my=constrain(y,49,197);
+  tft.fillRect(8,43,304,161,uiBg());
+  tft.drawCircle(mx,my,5,uiAccent());
+  tft.drawFastHLine(mx-6,my,13,uiAccent());
+  tft.drawFastVLine(mx,my-6,13,uiAccent());
+  char position[32];
+  snprintf(position,sizeof position,"X %d   Y %d",x,y);
+  drawScreenFooter(position);
 }
 
 // По одной строке TFT за один цикл loop: сохраняем регулярное обслуживание DS18B20, Wi-Fi и WDT.
@@ -2264,7 +2294,7 @@ void updateButton(){
     if(millis()-started<85 && origin!=PAGE_MENU){x=(x+px)/2;y=(y+py)/2;}
     if(!consumed && editing && y>=210 && (x<106||x>=213) && (int32_t)(millis()-repeatAt)>=0){
       touchDelta=x<106?-1:1;repeatAt=millis()+145;
-    }else if(!consumed && !editing && millis()-started>=850){
+    }else if(!consumed && !editing && origin!=PAGE_DISPLAY_TOUCH && millis()-started>=850){
       buttonHold=true;consumed=true;
     }
     return;
@@ -2276,7 +2306,20 @@ void updateButton(){
   if(screenBlanked||page==PAGE_MAIN||page==PAGE_SYSTEM_INFO){buttonClick=true;return;}
   if(page==PAGE_SIGNALS){cydSignals.tap(x,y);return;}
 
-  if(y<37){buttonHold=true;return;}
+  if(page==PAGE_DISPLAY_TOUCH){
+    if(y<37 && x>=236)buttonHold=true;
+    else if(x>=5 && x<315 && y>=40 && y<207){
+      lastUiActivity=millis();
+      if(screenAutoDim){screenAutoDim=false;drawDisplayTouch();}
+      markDisplayTouch(x,y);
+    }
+    return;
+  }
+  if(y<37){
+    const bool displayPage=page==PAGE_DISPLAY||page==PAGE_DISPLAY_GROUP||page==PAGE_DISPLAY_CHOICE;
+    if(!displayPage || x>=236)buttonHold=true;
+    return;
+  }
   if(editing){
     if(y<210)return;
     if(x>=106&&x<213)buttonClick=true;
@@ -2287,16 +2330,20 @@ void updateButton(){
     if(x<8||x>311||y<top||y>=top+step*count||y>=239)return;
     touchDelta=(y-top)/step-current;buttonClick=true;
   };
+  auto displayRows=[&](int top,int step,int height,int count,int current){
+    if(x>=10 && x<310 && y>=top && (y-top)%step<height)rows(top,step,count,current);
+  };
   switch(page){
     case PAGE_MENU:{int id=tileAt(x,y);if(id>=0){touchDelta=id-menuPosition;buttonClick=true;}break;}
     case PAGE_SUBMENU: rows(40,198/submenuCount(),submenuCount(),submenuPosition);break;
     case PAGE_CHANNEL_DETAIL: rows(47,38,4,channelDetailPosition);break;
     case PAGE_BATTERY: rows(62,30,5,batteryMenuItem);break;
-    case PAGE_DISPLAY: rows(40,34,DISPLAY_HUB_ROWS,displayMenuItem);break;
-    case PAGE_DISPLAY_GROUP: rows(44,33,DISPLAY_GROUP_ROWS,displayGroupItem);break;
+    case PAGE_DISPLAY: displayRows(DISPLAY_HUB_TOP,DISPLAY_HUB_STEP,DISPLAY_HUB_HEIGHT,DISPLAY_HUB_ROWS,displayMenuItem);break;
+    case PAGE_DISPLAY_GROUP: displayRows(DISPLAY_GROUP_TOP,DISPLAY_GROUP_STEP,DISPLAY_GROUP_HEIGHT,DISPLAY_GROUP_ROWS,displayGroupItem);break;
     case PAGE_DISPLAY_CHOICE:{
       int n=displayOptionChoices(displayChoiceOption);
-      rows(40,min(50,198/(n+1)),n+1,displayChoiceItem);break;}
+      const int step=displayChoiceStep(n+1);
+      displayRows(DISPLAY_CHOICE_TOP,step,step-3,n+1,displayChoiceItem);break;}
     case PAGE_REBOOT:case PAGE_TIMER_RESET:if(x>=18&&x<302&&y>=95&&(y-95)%42<36)rows(95,42,2,timerResetChoice);break;
     case PAGE_MODE:case PAGE_OFFSET:case PAGE_ALARM:
       if(y>=177&&y<206&&x>=9&&x<318&&(x-9)%103<96){
@@ -2316,6 +2363,7 @@ void handleMenu(){
       else if(page==PAGE_SUBMENU)drawSubmenu();else if(page==PAGE_SIGNALS)cydSignals.draw();else if(page==PAGE_DISPLAY)drawDisplayPage();
       else if(page==PAGE_CHANNEL_DETAIL)drawChannelDetail();else if(page==PAGE_BATTERY)drawBatteryPage();
       else if(page==PAGE_DISPLAY_GROUP)drawDisplayGroup();else if(page==PAGE_DISPLAY_CHOICE)drawDisplayChoice();
+      else if(page==PAGE_DISPLAY_TOUCH)drawDisplayTouch();
       else if(page==PAGE_MODE)drawMode();
       else if(page==PAGE_OFFSET)drawOffset();else if(page==PAGE_ALARM)drawAlarm();
       else if(page==PAGE_SYSTEM_INFO)drawSystemInfo();
@@ -2430,8 +2478,13 @@ void handleMenu(){
     if(buttonClick){
       if(displayMenuItem<DISPLAY_GROUP_COUNT){displayGroup=displayMenuItem;displayGroupItem=0;
         page=PAGE_DISPLAY_GROUP;drawDisplayGroup();}
-      else cydCal.start();
+      else if(displayMenuItem==DISPLAY_CALIBRATE_ROW)cydCal.start(true);
+      else {page=PAGE_DISPLAY_TOUCH;drawDisplayTouch();}
     }return;
+  }
+  if(page==PAGE_DISPLAY_TOUCH){
+    if(buttonHold){page=PAGE_DISPLAY;drawDisplayPage();}
+    return;
   }
   if(page==PAGE_DISPLAY_GROUP){
     if(buttonHold){page=PAGE_DISPLAY;drawDisplayPage();return;}
@@ -3670,6 +3723,7 @@ String buildDisplayJson(){
 }
 void handleDisplayPost(){
   if(!requireUiRequest())return;
+  if(cydCal.active){webServer.send(409,"text/plain; charset=utf-8","Завершите калибровку на дисплее");return;}
   if(!requestHasCurrentRevision()){webServer.send(409,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Настройки изменились. Отмените черновик и загрузите снова.\"}");return;}
   struct Field {const char *key;uint8_t *target;uint8_t maxValue;};
   Field fields[]={
@@ -4009,7 +4063,7 @@ void startAccessPoint() {
     webServer.on("/api/display", HTTP_POST, [](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/display"); handleDisplayPost(); });
     webServer.on("/api/display/power", HTTP_POST, [](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/display/power");
       if(!requireUiRequest())return;
-      if(otaStarted||otaRebootAt){webServer.send(409,"application/json","{\"ok\":false}");return;}
+      if(cydCal.active||otaStarted||otaRebootAt){webServer.send(409,"application/json","{\"ok\":false}");return;}
       String action=webServer.arg("action");
       if(action=="wake"){lastUiActivity=millis();screenAutoDim=false;menuGoMain();}
       else if(action=="blank"){
@@ -4118,7 +4172,7 @@ void startAccessPoint() {
     webServer.on("/api/compare", HTTP_GET, []() { snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/compare"); webServer.sendHeader("Cache-Control","no-store"); webServer.send(200,"application/json; charset=utf-8",buildRunCompareJson()); });
     webServer.on("/api/restart", HTTP_POST, []() {
       snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/restart");if(!requireUiRequest())return;
-      if(!maintenanceAllowed()||apPendingAction||eepromBatch||page==PAGE_BATTERY||page==PAGE_DISPLAY||page==PAGE_DISPLAY_GROUP||page==PAGE_DISPLAY_CHOICE){webServer.send(409,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Остановите процесс, завершите подключение Wi-Fi и выйдите из настроек TFT\"}");return;}
+      if(!maintenanceAllowed()||apPendingAction||eepromBatch||page==PAGE_BATTERY||page==PAGE_DISPLAY||page==PAGE_DISPLAY_GROUP||page==PAGE_DISPLAY_CHOICE||page==PAGE_DISPLAY_TOUCH||cydCal.active){webServer.send(409,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Остановите процесс, завершите подключение Wi-Fi и выйдите из настроек TFT\"}");return;}
       if(!persistEeprom()){webServer.send(500,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Не удалось сохранить настройки. Перезапуск отменён\"}");return;}
       // Retry the Wi-Fi mirror from the saved EEPROM record before reboot.
       if(!syncWifiMirrorFromEeprom()){++settingsWriteFailures;webServer.send(500,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Не удалось проверить резервную запись Wi-Fi. Перезапуск отменён\"}");return;}
@@ -4483,6 +4537,7 @@ void loop() {
     else if(page==PAGE_SIGNALS)cydSignals.draw();else if(page==PAGE_DISPLAY)drawDisplayPage();
     else if(page==PAGE_DISPLAY_GROUP)drawDisplayGroup();
     else if(page==PAGE_DISPLAY_CHOICE)drawDisplayChoice();
+    else if(page==PAGE_DISPLAY_TOUCH)drawDisplayTouch();
   }
   if(!screenBlanked && sleepMs && page==PAGE_MAIN && idle>=sleepMs && currentTopAlertState()==0 && !batteryCritical()){
     tft.fillScreen(0x0000);screenBlanked=true;

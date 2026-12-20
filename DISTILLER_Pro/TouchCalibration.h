@@ -3,6 +3,7 @@
 struct CydCalibration {
   struct Matrix {float cx,cy,ux,uy,vx,vy;} m{}, previous{};
   bool calibrated=false,active=false,waitUp=false,done=false;
+  bool returnToDisplay=false;
   int i=0,n=0,rx[5],ry[5],sx=0,sy=0;
   const int tx[5]={24,296,296,24,160}, ty[5]={24,24,216,216,120};
   uint32_t lastDown=0,lastSample=0;
@@ -23,13 +24,21 @@ struct CydCalibration {
     }
     start();
   }
-  void start(){
+  void start(bool fromDisplay=false){
+    returnToDisplay=fromDisplay;
     previous=m;
     deferredPaint=PAINT_NONE;
     active=true;screenBlanked=true;done=false;i=0;show(false);
   }
   void finish(){
-    active=false;lastUiActivity=millis();menuGoMain();
+    active=false;
+    lastUiActivity=millis();
+    screenAutoDim=false;
+    if(returnToDisplay){
+      screenBlanked=false;
+      page=PAGE_DISPLAY;
+      drawDisplayPage();
+    }else menuGoMain();
   }
   void show(bool retry,bool writeFailed=false){
     n=sx=sy=0;waitUp=true;lastDown=millis();

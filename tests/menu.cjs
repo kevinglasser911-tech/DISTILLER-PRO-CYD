@@ -27,3 +27,32 @@ for(let t of [0,27,28,47,48,105,106,165,166,200]){
 }
 console.log('Alarm priority, switches and click patterns OK');
 
+
+const displayHit = new Function('x','y','top','step','height','count',
+  'let hit=-1;' +
+  code.split('  auto rows=')[1].split('  switch(page)')[0]
+    .replace('[&](int top,int step,int count,int current)', 'const rows=(top,step,count,current)=>')
+    .replace('touchDelta=(y-top)/step-current;buttonClick=true;', 'hit=Math.floor((y-top)/step);')
+    .replace('auto displayRows=[&](int top,int step,int height,int count,int current)',
+      'const displayRows=(top,step,height,count,current)=>') +
+  'displayRows(top,step,height,count,0);return hit;');
+const steps = [[39,28,26,6],[44,33,30,5]];
+for (let count=2;count<=7;count++){
+  const step=Math.min(50,Math.trunc(198/count));
+  steps.push([40,step,step-3,count]);
+}
+for (const [top,step,height,n] of steps){
+  for (let x=0;x<320;x++){
+    for (let y=0;y<240;y++){
+      let expected=-1;
+      if(x>=10 && x<310){
+        for(let i=0;i<n;i++){
+          const start=top+step*i;
+          if(y>=start && y<start+height)expected=i;
+        }
+      }
+      assert.equal(displayHit(x,y,top,step,height,n),expected);
+    }
+  }
+}
+console.log('Display rows accept only the visible buttons');

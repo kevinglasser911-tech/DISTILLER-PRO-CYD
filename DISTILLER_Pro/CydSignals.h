@@ -416,8 +416,12 @@ struct CydSignals {
     uint16_t bg=uiPanel();
     tft.fillRoundRect(8,y,304,30,6,bg);
     if(effectiveTftTheme()==1)tft.drawRoundRect(8,y,304,30,6,uiBorder());
-    uiLabel(19,y+20,232,ledTab?led[i]:sound[i],uiText(),bg);
-    if(!ledTab)uiLabel(226,y+20,24,">",uiAccent(),bg);
+    uiLabel(19,y+20,ledTab?232:154,ledTab?led[i]:sound[i],uiText(),bg);
+    if(!ledTab){
+      char pct[8];snprintf(pct,sizeof(pct),"%u%%",unsigned(sounds[i]>>3));
+      uiLabel(179,y+20,44,pct,(flags&bitFor(i))?uiAccent():uiMuted(),bg);
+      uiLabel(230,y+20,20,">",uiAccent(),bg);
+    }
     bool on=flags&bitFor(i);
     tft.fillRoundRect(257,y+5,44,20,10,on?uiAccent():uiBorder());
     tft.fillCircle(on?291:267,y+15,7,on?uiBg():uiText());
@@ -449,12 +453,15 @@ struct CydSignals {
     drawScreenHeader(titles[edit]);
     tft.fillRoundRect(8,45,304,42,6,uiPanel());
     uiLabel(20,72,25,"<",uiAccent(),uiPanel());
-    uiLabel(80,72,178,phrases[(upper?8:0)+(draft&7)].name,uiText(),uiPanel());
+    const int melody=(upper?8:0)+(draft&7);
+    char pos[8];snprintf(pos,sizeof(pos),"%d/16",melody+1);
+    uiLabel(43,72,51,pos,uiMuted(),uiPanel());
+    uiLabel(99,72,175,phrases[melody].name,uiText(),uiPanel());
     uiLabel(284,72,22,">",uiAccent(),uiPanel());
     drawVolume();
     for(int k=0;k<2;k++){
-      tft.fillRoundRect(8+154*k,176,150,50,6,uiSelected());
-      uiLabel(18+154*k,206,132,k?"Сохранить":"Слушать",uiText(),uiSelected());
+      tft.fillRoundRect(8+154*k,176,150,50,6,k?uiAccent():uiSelected());
+      uiLabel(18+154*k,206,132,k?"Сохранить":"Слушать",k?uiBg():uiText(),k?uiAccent():uiSelected());
     }
   }
   void editTap(int x,int y){

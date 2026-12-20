@@ -74,7 +74,7 @@ static void healthCpuSample(){
 static void healthCpuBegin(){healthCpuSample();}
 static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD16"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD17"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -402,9 +402,9 @@ int submenuTop = 0;
 uint8_t batteryMenuItem = 0;
 uint8_t displayMenuItem = 0;
 uint8_t displayGroup = 0; // оформление / карточки / поведение / индикаторы
-uint8_t displayGroupItem = 0; // 0..3 опции, 4 назад
+uint8_t displayGroupItem = 0; // 0..3
 uint8_t displayChoiceOption = 0;
-uint8_t displayChoiceItem = 0; // индекс варианта, последний — назад
+uint8_t displayChoiceItem = 0; // индекс варианта
 uint8_t timerResetChoice = 1; // 0 подтвердить, 1 отменить (безопасное значение)
 bool batteryEditing = false;
 BatteryPrefsStore batteryDraft;
@@ -798,7 +798,8 @@ void drawScreenHeader(const char *title) {
   deferredPaint=PAINT_NONE;
   tft.fillScreen(uiBg()); tft.fillRect(0,0,320,37,uiHeader());
   uiLabel(12,25,224,title,uiText(),uiHeader());
-  uiLabel(246,25,72,"< Назад",uiAccent(),uiHeader());
+  tft.fillRoundRect(242,3,74,30,7,uiSelected());
+  uiLabel(253,23,61,"< Назад",uiAccent(),uiSelected());
   tft.drawFastHLine(10,36,300,uiBorder());
   if(screenCfg.animations){
     for(uint16_t w=60;w<=300;w+=60){tft.drawFastHLine(10,36,w,uiAccent());delay(2);}
@@ -1493,7 +1494,8 @@ void drawTopStatusBar(bool force){
     if(channelFound(ch)&&channelReadOk(ch)&&!sensorLink112[ch].stale&&validTemperature(channelTemperature(ch)))++ready;
   }
   const int8_t a=currentTopAlertState();
-  if(force||ready!=shownTopReadySensors||total!=shownTopExpectedSensors||shownAlertState!=a){
+  const bool summaryChanged=force||ready!=shownTopReadySensors||total!=shownTopExpectedSensors||shownAlertState!=a;
+  if(summaryChanged){
     char summary[36];
     snprintf(summary,sizeof(summary),"%s %u/%u",a==2?"АВАРИЯ":a==1?"ВНИМАНИЕ":"ДАТЧИКИ",ready,total);
     tft.fillRect(154,22,135,16,bg);
@@ -1505,14 +1507,16 @@ void drawTopStatusBar(bool force){
   if(a==2&&screenCfg.blinkAlarm){
     if(now-lastAlertBlinkAt>=430U){lastAlertBlinkAt=now;alertBlinkOn=!alertBlinkOn;}
   }else alertBlinkOn=true;
-  if(force||shownAlertState!=a||shownAlertBlinkOn!=alertBlinkOn){
-    const uint16_t c=uiColor(a==2?RED:a==1?ORANGE:GREEN);
+  if(summaryChanged||shownAlertBlinkOn!=alertBlinkOn){
+    const bool incomplete=!a&&(!total||ready<total);
+    const uint16_t c=incomplete?uiMuted():uiColor(a==2?RED:a==1?ORANGE:GREEN);
     tft.fillRect(294,21,19,17,bg);
     if(alertBlinkOn){
       tft.drawLine(297,25,303,23,c);tft.drawLine(303,23,309,25,c);
       tft.drawFastVLine(297,25,6,c);tft.drawFastVLine(309,25,6,c);
       tft.drawLine(297,31,303,36,c);tft.drawLine(309,31,303,36,c);
       if(a){tft.drawFastVLine(303,26,4,c);tft.drawPixel(303,32,c);}
+      else if(incomplete)tft.drawFastHLine(300,29,7,c);
       else{tft.drawLine(300,29,302,31,c);tft.drawLine(302,31,306,27,c);}
     }
     shownAlertState=a;shownAlertBlinkOn=alertBlinkOn;
@@ -1525,7 +1529,6 @@ uint8_t getVisibleSensorChannels(uint8_t out[3]){
   if(limit==1 && displayPrimaryChannel>=1&&displayPrimaryChannel<=3&&channelMonitored(displayPrimaryChannel-1)){out[0]=displayPrimaryChannel-1;return 1;}
   // Stable channel order, independent of temporary loss of contact.
   for(uint8_t c=0;c<3&&count<limit;c++)if(channelMonitored(c))out[count++]=c;
-  if(count==0)out[count++]=0; // пустой стартовый слот, без ложной тревоги
   return count;
 }
 uint8_t channelUiState(uint8_t ch){
@@ -1583,7 +1586,7 @@ void drawChannelValue(CardBox b,uint8_t ch){
   const uint16_t color=uiColor(state==3?RED:state==2?ORANGE:WHITE);
   const char *status=state==3?"АВАРИЯ":state==2?"ВНИМАНИЕ":state==1?"НОРМА":state==5?(channelMonitored(ch)?"ОЖИДАНИЕ":"РЕЗЕРВ"):state==4?"СБОЙ ЧТЕНИЯ":"НЕТ СВЯЗИ";
   const bool stale=channelMonitored(ch)&&sensorLink112[ch].hasGood&&(!valid||sensorLink112[ch].stale);
-  if(stale&&valid&&state==1)status="СТАРЫЕ ДАННЫЕ";
+  if(stale&&valid&&state==1){status="СТАРЫЕ ДАННЫЕ";state=4;}
   char val[22];formatTftTemperature130(ch,val,sizeof(val));
   if(screenCfg.layout==2){
     bg=uiBg();
@@ -1652,6 +1655,18 @@ void drawMainStatic(){
   shownWifiState=-1;drawTopStatusBar(true);
   uint8_t channels[3];currentCount=getVisibleSensorChannels(channels);
   for(uint8_t i=0;i<3;i++)currentMap[i]=(i<currentCount)?channels[i]:255;
+  if(!currentCount){
+    const uint16_t bg=uiPanel();
+    tft.fillRoundRect(12,46,296,150,10,bg);
+    tft.drawRoundRect(12,46,296,150,10,uiBorder());
+    tft.fillCircle(48,85,21,uiSelected());
+    drawUiIcon(1,48,85,uiAccent());
+    uiLabel(80,90,218,"НЕТ АКТИВНЫХ КАНАЛОВ",uiText(),bg);
+    tft.drawFastHLine(28,119,264,uiBorder());
+    uiLabel(30,147,260,"Коснитесь экрана для входа в меню",uiText(),bg);
+    uiLabel(30,174,260,"Меню > Датчики",uiAccent(),bg);
+    drawMainStatus();return;
+  }
   if(horizontalTftCards()){
     const int h=screenCfg.layout==2?(150-(currentCount-1)*6)/currentCount:46;
     for(uint8_t i=0;i<currentCount;i++){visibleCards[i]={10,(int16_t)(45+i*(h+6)),300,(int16_t)h};}
@@ -1710,7 +1725,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD16","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD17","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -1730,20 +1745,18 @@ void drawMenuRow(uint8_t index,bool selected){
   int x=6+155*(slot%2),y=40+49*(slot/2);
   uint16_t bg=selected?uiSelected():uiPanel(),c=uiAccent();
   tft.fillRoundRect(x,y,153,46,9,bg);
-  if(selected || effectiveTftTheme()==1){
-    tft.drawRoundRect(x,y,153,46,9,selected?c:uiBorder());
-    if(selected)tft.drawRoundRect(x+1,y+1,151,44,8,c);
-  }
+  tft.drawRoundRect(x,y,153,46,9,selected?c:uiBorder());
+  if(selected)tft.drawRoundRect(x+1,y+1,151,44,8,c);
   if(index==7){
     for(int k=-2;k<=2;k++){int h=10-abs(k)*3;tft.drawFastVLine(x+19+4*k,y+22-h,2*h+1,c);}
   }else drawUiIcon(index==6?3:index==3?7:index,x+19,y+21,c);
   uiLabel(x+36,y+19,114,menuShortLabels[index],uiText(),bg);
   char value[24];const char *detail=menuDescriptions[index];uint16_t detailColor=uiMuted();
-  if(index==1){unsigned ready=0,total=0;for(uint8_t ch=0;ch<3;ch++)if(channelMonitored(ch)){++total;if(channelFound(ch)&&channelReadOk(ch)&&validTemperature(channelTemperature(ch)))++ready;}snprintf(value,sizeof(value),"%u/%u",ready,total);detail=value;detailColor=ready==total&&total?uiAccent():uiColor(YELLOW);}
+  if(index==1){unsigned ready=0,total=0;for(uint8_t ch=0;ch<3;ch++)if(channelMonitored(ch)){++total;if(channelFound(ch)&&channelReadOk(ch)&&!sensorLink112[ch].stale&&validTemperature(channelTemperature(ch)))++ready;}snprintf(value,sizeof(value),"%u/%u",ready,total);detail=value;detailColor=!total?uiMuted():ready==total?uiAccent():uiColor(YELLOW);}
   else if(index==2)detail=processModes[cfg.processMode];
   else if(index==3)detail=homeWifiConnectedNow()?"Wi-Fi OK":wifiAPEnabled?"AP":"НЕТ СЕТИ";
   else if(index==4){const char *themes[]={"ГРАФИТ","ЧЕРНЫЙ","КОНТРАСТ","ИЗУМРУД","ЯНТАРЬ","ИНДУСТРИЯ"};detail=themes[screenCfg.theme<6?screenCfg.theme:0];}
-  else if(index==5){if(tftBatteryValid)snprintf(value,sizeof(value),"%u%%",(unsigned)tftBatteryPercent);else snprintf(value,sizeof(value),"--%%");detail=value;}
+  else if(index==5){if(tftBatteryValid)snprintf(value,sizeof(value),"%u%%",(unsigned)tftBatteryPercent);else snprintf(value,sizeof(value),"Нет данных");detail=value;}
   uiLabel(x+36,y+37,111,detail,detailColor,bg);
 }
 void drawMenu(){
@@ -1816,7 +1829,7 @@ void drawSystemInfo(){
     snprintf(text,sizeof(text),"Ошибок записи %lu",(unsigned long)settingsWriteFailures);
     uiLabel(14,171,288,text,uiText(),uiBg());
   }
-  drawScreenFooter("Нажать: назад");
+  drawScreenFooter("Коснитесь экрана для возврата");
 }
 void drawTimerResetRow(uint8_t i){
   MenuRenderScope _menuPaint;
@@ -1830,7 +1843,7 @@ void drawTimerResetConfirm(){
   drawScreenHeader(page==PAGE_REBOOT?"ПЕРЕЗАГРУЗКА":"СБРОС ТАЙМЕРА");
   uiLabel(15,69,290,page==PAGE_REBOOT?"Перезагрузить устройство?":"Обнулить время процесса?",uiText(),uiBg());
   drawTimerResetRow(0);drawTimerResetRow(1);
-  drawScreenFooter("Нажать: подтвердить выбор");
+  drawScreenFooter("Коснитесь нужного варианта");
 }
 uint8_t channelDetailPosition=0;
 void drawChannelDetailRow(uint8_t i,bool selected){
@@ -1846,7 +1859,7 @@ void drawChannelDetail(){
   MenuRenderScope _menuPaint;
   char h[36];snprintf(h,sizeof(h),"КАНАЛ %u",(unsigned)(alarmChannel+1));drawScreenHeader(h);
   queuePaint(PAINT_CHANNEL);
-  drawScreenFooter("Нажать: открыть   НАЗАД — к каналам");
+  drawScreenFooter("Коснитесь строки для изменения");
 }
 void drawValueAction(uint8_t i,bool selected){
   MenuRenderScope _menuPaint;
@@ -1976,23 +1989,23 @@ void finishBatteryEdit(bool save){
 }
 #define DISPLAY_OPTIONS 16
 #define DISPLAY_GROUP_COUNT 4
-#define DISPLAY_GROUP_ROWS 5
+#define DISPLAY_GROUP_ROWS 4
 constexpr uint8_t DISPLAY_CALIBRATE_ROW = DISPLAY_GROUP_COUNT;
 constexpr uint8_t DISPLAY_TOUCH_ROW = DISPLAY_CALIBRATE_ROW + 1;
 constexpr uint8_t DISPLAY_HUB_ROWS = DISPLAY_TOUCH_ROW + 1;
 constexpr int DISPLAY_HUB_TOP = 39;
-constexpr int DISPLAY_HUB_STEP = 28;
-constexpr int DISPLAY_HUB_HEIGHT = 26;
-constexpr int DISPLAY_GROUP_TOP = 44;
-constexpr int DISPLAY_GROUP_STEP = 33;
-constexpr int DISPLAY_GROUP_HEIGHT = 30;
+constexpr int DISPLAY_HUB_STEP = 33;
+constexpr int DISPLAY_HUB_HEIGHT = 30;
+constexpr int DISPLAY_GROUP_TOP = 40;
+constexpr int DISPLAY_GROUP_STEP = 42;
+constexpr int DISPLAY_GROUP_HEIGHT = 39;
 constexpr int DISPLAY_CHOICE_TOP = 40;
 const char *displayLabels[DISPLAY_OPTIONS]={"ТЕМА","АКЦЕНТ","ВИД КАРТОЧЕК","ЯРКОСТЬ ЦВЕТОВ",
   "АВТОЗАТЕМНЕНИЕ","ГАСИТЬ ЭКРАН","АВТОВОЗВРАТ","РАЗМЕР ЦИФР","ЧИСЛО КАРТОЧЕК",
   "ОСНОВНОЙ КАНАЛ","ПОКАЗЫВАТЬ IP","ЗНАЧОК WI-FI","АККУМУЛЯТОР","ТАЙМЕР","МИГАНИЕ АВАРИИ","АНИМАЦИИ"};
 const char *displayGroups[4]={"ОФОРМЛЕНИЕ","КАРТОЧКИ","ПОВЕДЕНИЕ","ИНДИКАТОРЫ"};
 const char *displayGroupHints[4]={"Тема и цвета","Вид и цифры","Сон и возврат","Wi-Fi, заряд, IP"};
-// Каждая группа содержит ровно 4 настройки + очевидный НАЗАД.
+// Каждая группа содержит ровно 4 настройки.
 const uint8_t displayGroupOptions[4][4]={
   {0,1,3,15},   // тема, акцент, яркость, анимации
   {2,7,8,9},    // вид, цифры, количество, основной канал
@@ -2088,15 +2101,14 @@ void drawDisplayRow(uint8_t i,bool selected){
   const bool calibrate=i==DISPLAY_CALIBRATE_ROW;
   const char *label=group?displayGroups[i]:calibrate?"КАЛИБРОВКА":"ТЕСТ КАСАНИЙ";
   const char *hint=group?displayGroupHints[i]:calibrate?"5 точек":"Проверка";
-  uiLabel(20,y+18,155,label,selected?uiAccent():uiText(),bg);
-  uiLabel(180,y+18,108,hint,uiMuted(),bg);
-  uiLabel(293,y+18,13,">",uiAccent(),bg);
+  uiLabel(20,y+20,155,label,selected?uiAccent():uiText(),bg);
+  uiLabel(180,y+20,108,hint,uiMuted(),bg);
+  uiLabel(293,y+20,13,">",uiAccent(),bg);
 }
 void drawDisplayPage(){
   MenuRenderScope _menuPaint;
   drawScreenHeader("ДИСПЛЕЙ");
   queuePaint(PAINT_DISPLAY);
-  drawScreenFooter("Выберите раздел");
 }
 void moveDisplaySelection(uint8_t old){
   drawDisplayRow(old,false);drawDisplayRow(displayMenuItem,true);
@@ -2107,11 +2119,16 @@ void drawDisplayGroupRow(uint8_t i,bool selected){
   int y=DISPLAY_GROUP_TOP+i*DISPLAY_GROUP_STEP;uint16_t bg=selected?uiSelected():uiPanel();
   tft.fillRoundRect(10,y,300,DISPLAY_GROUP_HEIGHT,6,bg);
   tft.drawRoundRect(10,y,300,DISPLAY_GROUP_HEIGHT,6,selected?uiAccent():uiBorder());
-  if(i==4){uiLabel(22,y+20,264,"НАЗАД",selected?uiAccent():uiText(),bg);return;}
   uint8_t option=displayGroupOptions[displayGroup][i];
-  uiLabel(20,y+20,203,displayLabels[option],selected?uiText():uiMuted(),bg);
+  uiLabel(20,y+24,184,displayLabels[option],uiText(),bg);
+  if(displayOptionChoices(option)==2){
+    const bool on=currentDisplayOption(option);
+    tft.fillRoundRect(251,y+9,44,21,10,on?uiAccent():uiBorder());
+    tft.fillCircle(on?285:261,y+19,7,on?uiBg():uiText());
+    return;
+  }
   char v[24];displayValue(option,v,sizeof(v));
-  uiLabel(232,y+20,70,v,selected?uiAccent():uiText(),bg);
+  uiLabel(209,y+24,94,v,selected?uiAccent():uiText(),bg);
 }
 void drawDisplayGroup(){
   MenuRenderScope _menuPaint;
@@ -2123,18 +2140,17 @@ static int displayChoiceStep(int count){return min(50,198/count);}
 void drawDisplayChoiceRow(uint8_t i,bool selected){
   MenuRenderScope _menuPaint;
   const uint8_t n=displayOptionChoices(displayChoiceOption);
-  if(i>n)return;
-  const int h=displayChoiceStep(n+1)-3;int y=DISPLAY_CHOICE_TOP+i*(h+3);uint16_t bg=selected?uiSelected():uiPanel();
+  if(i>=n)return;
+  const int h=displayChoiceStep(n)-3;int y=DISPLAY_CHOICE_TOP+i*(h+3);uint16_t bg=selected?uiSelected():uiPanel();
   tft.fillRoundRect(10,y,300,h,6,bg);
   tft.drawRoundRect(10,y,300,h,6,selected?uiAccent():uiBorder());
-  if(i==n){uiLabel(35,y+h/2+5,230,"НАЗАД БЕЗ ИЗМЕНЕНИЙ",selected?uiAccent():uiText(),bg);return;}
   tft.drawCircle(24,y+h/2,6,selected?uiAccent():uiMuted());
   if(i==currentDisplayOption(displayChoiceOption))tft.fillCircle(24,y+h/2,3,uiAccent());
   char buffer[28];const char *label=displayChoiceLabel(displayChoiceOption,i,buffer,sizeof(buffer));
   uiLabel(42,y+h/2+5,displayChoiceOption==2?217:251,label,selected?uiText():uiMuted(),bg);
   // Варианты внешнего вида дополнены миниатюрным обозначением карточек.
   if(displayChoiceOption==2 && i<3){
-    int bx=266,by=y+5;
+    int bx=266,by=y+h/2-7;
     if(i==0){tft.drawRoundRect(bx,by,14,15,2,uiAccent());tft.drawRoundRect(bx+17,by,14,15,2,uiAccent());}
     else if(i==1){tft.drawRoundRect(bx,by,31,5,1,uiAccent());tft.drawRoundRect(bx,by+8,31,5,1,uiAccent());}
     else tft.drawRoundRect(bx,by,31,15,2,uiAccent());
@@ -2177,7 +2193,7 @@ void flushDeferredPaint(){
   }
   uint8_t row=deferredRow++;
   uint8_t total=(kind==PAINT_CHANNEL?4:kind==PAINT_MENU?MENU_COUNT:kind==PAINT_SUBMENU?submenuCount():kind==PAINT_DISPLAY?DISPLAY_HUB_ROWS:
-                 kind==PAINT_DISPLAY_CHOICE?(uint8_t)(displayOptionChoices(displayChoiceOption)+1):5);
+                 kind==PAINT_DISPLAY_GROUP?DISPLAY_GROUP_ROWS:kind==PAINT_DISPLAY_CHOICE?displayOptionChoices(displayChoiceOption):5);
   if(row>=total){deferredPaint=PAINT_NONE;return;}
   if((kind==PAINT_MENU||kind==PAINT_SUBMENU)&&(deferredDrawn117&(1U<<row))){if(deferredRow>=total)deferredPaint=PAINT_NONE;return;}
   deferredDrawn117|=1U<<row;
@@ -2286,8 +2302,8 @@ void updateButton(){
     case PAGE_DISPLAY_GROUP: displayRows(DISPLAY_GROUP_TOP,DISPLAY_GROUP_STEP,DISPLAY_GROUP_HEIGHT,DISPLAY_GROUP_ROWS,displayGroupItem);break;
     case PAGE_DISPLAY_CHOICE:{
       int n=displayOptionChoices(displayChoiceOption);
-      const int step=displayChoiceStep(n+1);
-      displayRows(DISPLAY_CHOICE_TOP,step,step-3,n+1,displayChoiceItem);break;}
+      const int step=displayChoiceStep(n);
+      displayRows(DISPLAY_CHOICE_TOP,step,step-3,n,displayChoiceItem);break;}
     case PAGE_REBOOT:case PAGE_TIMER_RESET:if(x>=18&&x<302&&y>=95&&(y-95)%42<36)rows(95,42,2,timerResetChoice);break;
     case PAGE_MODE:case PAGE_OFFSET:case PAGE_ALARM:
       if(y>=177&&y<206&&x>=9&&x<318&&(x-9)%103<96){
@@ -2435,19 +2451,24 @@ void handleMenu(){
     if(delta){uint8_t old=displayGroupItem;displayGroupItem=wrapIndex((int)displayGroupItem+delta,DISPLAY_GROUP_ROWS);
       drawDisplayGroupRow(old,false);drawDisplayGroupRow(displayGroupItem,true);}
     if(buttonClick){
-      if(displayGroupItem==4){page=PAGE_DISPLAY;drawDisplayPage();}
-      else {displayChoiceOption=displayGroupOptions[displayGroup][displayGroupItem];
+      displayChoiceOption=displayGroupOptions[displayGroup][displayGroupItem];
+      if(displayOptionChoices(displayChoiceOption)==2){
+        if(!saveOneDisplayOption(displayChoiceOption,!currentDisplayOption(displayChoiceOption))){
+          drawScreenFooter("Ошибка записи");return;
+        }
+        cydSignals.saved();drawDisplayGroup();
+      }else{
         displayChoiceItem=currentDisplayOption(displayChoiceOption);
         page=PAGE_DISPLAY_CHOICE;drawDisplayChoice();}
     }return;
   }
   if(page==PAGE_DISPLAY_CHOICE){
     if(buttonHold){page=PAGE_DISPLAY_GROUP;drawDisplayGroup();return;}
-    uint8_t count=(uint8_t)(displayOptionChoices(displayChoiceOption)+1);
+    uint8_t count=displayOptionChoices(displayChoiceOption);
     if(delta){uint8_t old=displayChoiceItem;displayChoiceItem=wrapIndex((int)displayChoiceItem+delta,count);
       drawDisplayChoiceRow(old,false);drawDisplayChoiceRow(displayChoiceItem,true);}
     if(buttonClick){
-      if(displayChoiceItem<count-1){
+      if(displayChoiceItem<count){
         if(!saveOneDisplayOption(displayChoiceOption,displayChoiceItem)){drawDisplayChoice();uiLabel(12,25,224,"Ошибка записи",uiText(),uiHeader());return;}
         cydSignals.saved();
         // При смене вида карточек сразу показываем результат на главной странице.
@@ -4470,7 +4491,7 @@ void loop() {
   const uint32_t idle=(uint32_t)(millis()-lastUiActivity);
   const uint32_t sleepMs=screenCfg.sleepCode?(uint32_t)displayIdleTimes[screenCfg.sleepCode]*1000UL:0;
   const uint32_t returnMs=screenCfg.returnCode?(uint32_t)displayReturnTimes[screenCfg.returnCode]*1000UL:0;
-  if(returnMs && page!=PAGE_MAIN && page!=PAGE_ALARM && page!=PAGE_OFFSET &&
+  if(returnMs && !(page==PAGE_SIGNALS&&cydSignals.edit>=0) && page!=PAGE_MAIN && page!=PAGE_ALARM && page!=PAGE_OFFSET &&
      page!=PAGE_MODE && page!=PAGE_BATTERY && idle>=returnMs){
     // Параметры дисплея уже сохранены при подтверждении: автовозврат ничего не откатывает.
     menuGoMain();lastUiActivity=millis();

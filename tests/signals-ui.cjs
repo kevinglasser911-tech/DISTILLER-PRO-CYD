@@ -14,6 +14,8 @@ const {chromium}=require('playwright');
  await page.route('**/*',async r=>{
   const req=r.request(),url=new URL(req.url());
   if(url.pathname==='/panel')return r.fulfill({contentType:'text/html',body:fs.readFileSync('DISTILLER_Pro/web_source.html')});
+  if(url.pathname==='/api/personalization')return r.fulfill({json:{title:'DISTILLER PRO',subtitle:'',build:'CYD17',version:'1.1.36',theme:0}});
+  if(url.pathname==='/api/display')return r.fulfill({json:{revision:1}});
   if(url.pathname==='/api/display/hardware'){
     if(req.method()==='POST'){
      const p=new URLSearchParams(req.postData());
@@ -136,6 +138,37 @@ const {chromium}=require('playwright');
  assert.equal(await page.evaluate(()=>localStorage.getItem('cydVolume.alarm')),'41');
  await page.evaluate(()=>showSetting(12));
  assert(await page.isVisible('#tftHardware113'));
+ for(const width of [320,360,412,1280]){
+  await page.setViewportSize({width,height:820});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'overflow '+width);
+ }
+ await page.setViewportSize({width:360,height:800});
+ await page.evaluate(()=>{
+  const el=id=>document.getElementById(id);
+  el('dp_theme').value=1;
+  el('dp_brightness').value=0;
+  el('dp_nightEnabled').value=0;
+  const sensor={monitored:true,channel:1,temperature:42,name:'Канал 1',state:'НОРМА',found:true,readOk:true};
+  for(let layout=0;layout<3;layout++){
+   el('dp_layout').value=layout;
+   for(const sensors of [[],[sensor],[{...sensor,stale:true}],[{...sensor,state:'АВАРИЯ'}]]){
+    window.tftStatus={sensors,battery:{voltage:4}};
+    renderTftPreview();
+    const svg=el('tftPreview').innerHTML;
+    if(svg.includes('undefined')||svg.includes('NaN')||!svg.includes(sensors.length?'42.0':'НЕТ АКТИВНЫХ КАНАЛОВ'))throw Error('preview '+layout);
+    if(!sensors.length&&!svg.includes('rgb(32,36,49)'))throw Error('black theme');
+    const icon=!sensors.length||sensors[0].stale?'M300 29h6':sensors[0].state==='АВАРИЯ'?'M303 26v4':'M300 29l2';
+    if(!svg.includes(icon))throw Error(icon);
+   }
+  }
+ });
+ const preview=page.locator('#tftPreview');
+ const compact=await preview.boundingBox();
+ await preview.click();
+ assert((await preview.boundingBox()).width>compact.width*1.8);
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await preview.click();
+ assert.equal(await page.locator('#tftPreviewZoom').getAttribute('aria-expanded'),'false');
  assert.equal(await page.locator('#guideGrid .guide-card').count(),21);
  await page.click('#tftHardware113 summary');
  await page.waitForSelector('#tftHardwareSave113:enabled');

@@ -118,12 +118,17 @@ const displayHit = new Function('x','y','top','step','height','count',
     .replace('auto displayRows=[&](int top,int step,int height,int count,int current)',
       'const displayRows=(top,step,height,count,current)=>') +
   'displayRows(top,step,height,count,0);return hit;');
-const steps = [[39,28,26,6],[44,33,30,5]];
-for (let count=2;count<=7;count++){
+const dimension=name=>Number(code.split('DISPLAY_'+name+' = ')[1].split(';')[0]);
+const steps=['HUB','GROUP'].map((group,i)=>[...['TOP','STEP','HEIGHT'].map(key=>dimension(group+'_'+key)),i?4:6]);
+assert(code.includes('#define DISPLAY_GROUP_ROWS 4'));
+assert(code.includes('kind==PAINT_DISPLAY_GROUP?DISPLAY_GROUP_ROWS'));
+assert(code.indexOf('if(!currentCount){')>0 && code.indexOf('if(!currentCount){')<code.indexOf('/currentCount:46'));
+for (let count=3;count<=6;count++){
   const step=Math.min(50,Math.trunc(198/count));
-  steps.push([40,step,step-3,count]);
+  steps.push([dimension("CHOICE_TOP"),step,step-3,count]);
 }
 for (const [top,step,height,n] of steps){
+  assert(top>=37 && height>=30 && height<=step && top+(n-1)*step+height<=240);
   for (let x=0;x<320;x++){
     for (let y=0;y<240;y++){
       let expected=-1;

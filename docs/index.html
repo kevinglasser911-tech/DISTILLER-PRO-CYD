@@ -6,26 +6,26 @@
 <style>.hero img{max-width:100%;border-radius:16px}header{flex-wrap:wrap;gap:12px}#usb{padding:24px;border:1px solid var(--line);border-radius:20px;background:var(--panel)}#usb h2{margin-top:0}#usb label{display:block;margin:18px 0}#usb input{accent-color:var(--accent);width:18px;height:18px;vertical-align:middle}#usb button:disabled{opacity:.5;cursor:default}#usb a,footer a{color:var(--accent)}.hero h1{font-size:clamp(36px,5vw,68px)}</style>
 </head><body><main>
 <header><a class="brand" href="./">DISTILLER PRO · CYD</a><nav><a href="#usb">Установка</a><a href="https://kevinglasser911-tech.github.io/DISTILLER-PRO/demo/">Демо</a><a href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD">GitHub</a></nav></header>
-<section class="hero"><div><div class="eyebrow">V1.1.36-CYD5 · ESP32-2432S028R</div>
+<section class="hero"><div><div class="eyebrow">V1.1.36-CYD6 · ESP32-2432S028R</div>
 <h1>Температура<br>под контролем</h1>
 <p>Следите за тремя датчиками на сенсорном экране и в браузере. Настройте пороги, световые подсказки и звук аварии прямо на плате.</p>
 <div class="buttons"><a class="btn primary" href="#usb">Установить через USB</a><a class="btn" href="https://kevinglasser911-tech.github.io/DISTILLER-PRO/demo/">Демо веб-панели</a></div>
 <span class="pill">ST7789 · 320×240</span> <span class="pill">XPT2046</span> <span class="pill">2 USB · 4 МБ</span></div>
-<img src="dashboard.png" alt="Веб-панель на демонстрационных данных"></section>
-<section id="usb"><h2>Первая установка CYD5</h2>
-<p>Подключите плату по USB к компьютеру и откройте эту страницу в Chrome или Edge. Проверьте, что у вас классический ESP32 с дисплеем ST7789. Версия для ESP32-C3 доступна <a href="https://kevinglasser911-tech.github.io/DISTILLER-PRO/">отдельно</a>.</p>
+</section>
+<section id="usb"><h2>Обновление до CYD6</h2><details open><summary>Обновление с CYD1–5 без полного стирания</summary><p>Только для разметки min_spiffs с активным app0. Загрузите <a href="install/DISTILLER-CYD6.app.bin" download>app.bin</a> через <a href="https://espressif.github.io/esptool-js/">ESP Tool</a> по адресу 0x10000. Оставьте Erase all выключенным.</p></details>
+<h2>Первая установка со стиранием</h2>
+<p>Подключите плату к компьютеру USB-кабелем с передачей данных. Датчики для настройки экрана не нужны. Откройте эту страницу в Chrome или Edge. Проверьте, что у вас классический ESP32 с дисплеем ST7789. Версия для ESP32-C3 доступна <a href="https://kevinglasser911-tech.github.io/DISTILLER-PRO/">отдельно</a>.</p>
 <label><input type="checkbox" id="erase"> Я понимаю, что полный образ сотрёт настройки, историю и калибровку.</label>
-<esp-web-install-button manifest="install/manifest.json"><button class="btn primary" slot="activate" id="flash" disabled>Установить CYD5</button><span slot="unsupported">Для записи нужен браузер с Web Serial.</span></esp-web-install-button>
+<esp-web-install-button manifest="install/manifest.json"><button class="btn primary" slot="activate" id="flash" disabled>Установить CYD6</button><span slot="unsupported">Для записи нужен браузер с Web Serial.</span></esp-web-install-button>
 <p id="info" role="status">Загружается модуль установки…</p>
 <p>Нет связи? Удерживайте BOOT, нажмите и отпустите RST, отпустите BOOT и повторите подключение.</p>
-<a href="install/DISTILLER-CYD5.factory.bin" download>Полный образ · 0x0</a> · <a href="install/SHA256SUMS.txt">SHA-256</a>
-<details><summary>Обновление с CYD1–4 без полного стирания</summary><p>Только для разметки min_spiffs с активным app0. Загрузите <a href="install/DISTILLER-CYD5.app.bin" download>app.bin</a> через <a href="https://espressif.github.io/esptool-js/">ESP Tool</a> по адресу 0x10000. Оставьте Erase all выключенным.</p></details>
+<a href="install/DISTILLER-CYD6.factory.bin" download>Полный образ · 0x0</a> · <a href="install/SHA256SUMS.txt">SHA-256</a>
 </section>
 <section class="section"><h2>После перезагрузки</h2><div class="grid">
-<div class="card"><h3>01 / Экран</h3><p>Коснитесь пяти мишеней. Для повторной калибровки удерживайте главный экран 2,5 секунды.</p></div>
+<div class="card"><h3>01 / Экран</h3><p>Дисплей → Калибровка. Нажмите пять мишеней по очереди. Запасной вход — удержание главного экрана 2,5 с. Для отмены при наличии старой настройки отпустите экран на 30 с.</p></div>
 <div class="card"><h3>02 / Подключение</h3><p>Выберите сеть THERMO-CONTROL. Откройте 192.168.4.1 и задайте пароль точки доступа.</p></div>
 <div class="card"><h3>03 / Сигналы</h3><p>Проверьте RGB и динамик на P4. Звук предупреждения и аварии включается отдельно.</p></div></div></section>
-<footer><a href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD/blob/main/START_RU.txt">Руководство и схема подключения</a> · CYD5 · На изображении демонстрационные данные</footer>
+<footer><a href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD/blob/main/START_RU.txt">Руководство и схема подключения</a> · CYD6</footer>
 </main><script type="module">
 const info=document.querySelector('#info'),flash=document.querySelector('#flash'),erase=document.querySelector('#erase');
 if(!('serial' in navigator)) info.textContent='Используйте Chrome или Edge на компьютере.';

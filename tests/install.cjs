@@ -1,0 +1,30 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const dir = 'docs/install/';
+const manifest = JSON.parse(fs.readFileSync(dir+'manifest.json'));
+const {chipFamily,parts} = manifest.builds[0];
+assert.equal(chipFamily,'ESP32');
+assert.equal(parts.length,1);
+assert.equal(parts[0].offset,0);
+const factory = parts[0].path;
+const application = factory.replace('.factory.', '.app.');
+assert.notEqual(application,factory);
+const sums = fs.readFileSync(dir+'SHA256SUMS.txt','utf8').trim().split(/\r?\n/);
+function verified(file){
+  const data = fs.readFileSync(dir+file);
+  const digest = crypto.createHash('sha256').update(data).digest('hex');
+  assert(sums.includes(digest+'  '+file),file);
+  return data;
+}
+const app = verified(application), flash = verified(factory);
+assert.equal(flash.length,4194304);
+assert.equal(app[0],0xe9);
+assert(app.includes('V'+manifest.version));
+assert.equal(flash[0x1000],0xe9);
+const partition = 0x8000 + 2*32;
+assert.equal(flash.subarray(partition+12,partition+16).toString(),'app0');
+assert.equal(flash.readUInt32LE(partition+4),0x10000);
+assert(app.length<=flash.readUInt32LE(partition+8));
+assert(flash.subarray(0x10000,0x10000+app.length).equals(app));
+console.log(manifest.version,'SHA-256, image layout and app0 contents OK');

@@ -88,7 +88,7 @@ static void healthCpuSample(){}
 static int healthCpuValue(){return -1;}
 #endif
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD5"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD6"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -417,7 +417,7 @@ int menuTop = 0;
 int submenuPosition = 0;
 int submenuTop = 0;
 uint8_t batteryMenuItem = 0;
-uint8_t displayMenuItem = 0; // 0..3 разделы, 4 сохранить, 5 назад
+uint8_t displayMenuItem = 0; // 0..3 разделы, 4 калибровка
 uint8_t displayGroup = 0; // оформление / карточки / поведение / индикаторы
 uint8_t displayGroupItem = 0; // 0..3 опции, 4 назад
 uint8_t displayChoiceOption = 0;
@@ -1775,7 +1775,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD5","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD6","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -2137,15 +2137,15 @@ void drawDisplayRow(uint8_t i,bool selected){
   const int y=40+i*34;uint16_t bg=selected?uiSelected():uiPanel();
   tft.fillRoundRect(10,y,300,31,6,bg);tft.drawRoundRect(10,y,300,31,6,selected?uiAccent():uiBorder());
   if(selected)tft.fillRoundRect(11,y+5,3,16,1,uiAccent());
-  const char *label=i<4?displayGroups[i]:"НАЗАД";
+  const char *label=i<4?displayGroups[i]:"КАЛИБРОВКА";
   uiLabel(22,y+18,163,label,selected?uiAccent():uiText(),bg);
-  if(i<4)uiLabel(189,y+18,111,displayGroupHints[i],uiMuted(),bg);
+  uiLabel(189,y+18,111,i<4?displayGroupHints[i]:"5 точек",i<4?uiMuted():uiAccent(),bg);
 }
 void drawDisplayPage(){
   MenuRenderScope _menuPaint;
   drawScreenHeader("НАСТРОЙКИ ДИСПЛЕЯ");
   queuePaint(PAINT_DISPLAY);
-  drawScreenFooter("Изменения сохраняются сразу");
+  drawScreenFooter("Для выхода нажмите Назад");
 }
 void moveDisplaySelection(uint8_t old){
   drawDisplayRow(old,false);drawDisplayRow(displayMenuItem,true);
@@ -2430,7 +2430,7 @@ void handleMenu(){
     if(buttonClick){
       if(displayMenuItem<DISPLAY_GROUP_COUNT){displayGroup=displayMenuItem;displayGroupItem=0;
         page=PAGE_DISPLAY_GROUP;drawDisplayGroup();}
-      else finishDisplayEdit();
+      else cydCal.start();
     }return;
   }
   if(page==PAGE_DISPLAY_GROUP){

@@ -1,8 +1,8 @@
 #pragma once
 // Four corners define a signed 2D basis. The centre is an independent check.
 struct CydCalibration {
-  struct Matrix {float cx,cy,ux,uy,vx,vy;} m{};
-  bool active=false,waitUp=false,done=false;
+  struct Matrix {float cx,cy,ux,uy,vx,vy;} m{}, previous{};
+  bool calibrated=false,active=false,waitUp=false,done=false;
   int i=0,n=0,rx[5],ry[5],sx=0,sy=0;
   const int tx[5]={24,296,296,24,160}, ty[5]={24,24,216,216,120};
   uint32_t lastDown=0,lastSample=0;
@@ -19,12 +19,19 @@ struct CydCalibration {
     Preferences p;
     if(p.begin("cyd-touch",true)){
       bool ok=p.getBytes(key(),&m,sizeof m)==sizeof m && valid();
-      p.end();if(ok)return;
+      p.end();if(ok){calibrated=true;return;}
     }
     start();
   }
-  void start(){active=true;screenBlanked=true;done=false;i=0;show(false);}
-  void show(bool retry){
+  void start(){
+    previous=m;
+    deferredPaint=PAINT_NONE;
+    active=true;screenBlanked=true;done=false;i=0;show(false);
+  }
+  void finish(){
+    active=false;lastUiActivity=millis();menuGoMain();
+  }
+  void show(bool retry,bool writeFailed=false){
     n=sx=sy=0;waitUp=true;lastDown=millis();
     tft.fillScreen(0);
     int x=tx[i],y=ty[i];
@@ -34,7 +41,9 @@ struct CydCalibration {
     char label[80];snprintf(label,sizeof label,"КАЛИБРОВКА   %d / 5",i+1);
     uiLabel(75,70,240,label,0xffff,0);
     uiLabel(22,169,290,"Нажмите в центр мишени",0x07ff,0);
-    if(retry)uiLabel(62,190,250,"Повторите точнее",0xffe0,0);
+    if(calibrated)uiLabel(28,94,280,"Отмена: 30 с без касаний",0xffff,0);
+    if(writeFailed)uiLabel(28,187,280,"Ошибка записи. Повторите",0xf800,0);
+    else if(retry)uiLabel(62,187,250,"Повторите точнее",0xffe0,0);
   }
   bool fit(){
     m.cx=(rx[0]+rx[1]+rx[2]+rx[3])*.25f;
@@ -56,7 +65,8 @@ struct CydCalibration {
     lastSample=now;
     if(!panel.touched()){
       if(now-lastDown<70)return;
-      if(done){active=false;lastUiActivity=now;menuGoMain();return;}
+      if(done){if(now-lastDown>=600)finish();return;}
+      if(calibrated && now-lastDown>=30000UL){m=previous;finish();return;}
       waitUp=false;n=sx=sy=0;return;
     }
     lastDown=now;
@@ -69,9 +79,16 @@ struct CydCalibration {
     if(++i<5){show(false);return;}
     if(!fit()){i=0;show(true);return;}
     Preferences pref;
-    if(pref.begin("cyd-touch",false)){pref.putBytes(key(),&m,sizeof m);pref.end();}
+    bool saved=false;
+    if(pref.begin("cyd-touch",false)){
+      saved=pref.putBytes(key(),&m,sizeof m)==sizeof m;
+      pref.end();
+    }
+    if(!saved){i=0;show(false,true);return;}
+    calibrated=true;
     waitUp=done=true;
-    tft.fillCircle(160,120,14,0x07e0);
+    tft.fillScreen(0);
+    uiLabel(101,125,215,"Сохранено",0x07e0,0);
   }
 };
 static CydCalibration cydCal;

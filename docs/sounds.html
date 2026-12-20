@@ -1,0 +1,78 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Сигналы CYD10</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:890px;padding:24px;color:#eff8ff;background:#0b1c28;font:17px/1.5 system-ui}
+header{color:#65dfce;font-weight:650;letter-spacing:2px}h1{font-size:clamp(28px,6vw,48px);margin:8px 0}p{color:#bccddc}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:10px}
+button{color:inherit;background:#173042;font:inherit;min-height:54px;border:1px solid #426079;border-radius:12px;cursor:pointer;text-align:left;padding:10px}
+button.active,button:hover{color:#70edda;border-color:#70edda}
+aside{display:flex;align-items:center;gap:14px;position:sticky;top:0;background:#0b1c28;padding:14px 0}
+input{flex:1;min-width:50px;accent-color:#70edda}output{min-width:48px}h2{font-size:21px}
+</style></head><body>
+<header>DISTILLER PRO · CYD10</header><h1>Прослушать сигналы</h1>
+<aside><label for="vol">Громкость</label><input id="vol" type="range" min="0" max="100" value="35"><output id="percent">35%</output><button id="stop">Стоп</button></aside>
+<h2>Динамик платы · 8 вариантов</h2><p>Имитация нот и пауз. Тембр и громкость зависят от динамика P4.</p>
+<section id="board"></section><h2>Телефон и компьютер · 12 вариантов</h2><p>Звуки веб-панели. Выберите мелодию для прослушивания.</p><section id="phone"></section>
+<script>
+const tunes=[[[0,28,1250]],[[0,70,784],[95,115,1175]],[[0,110,988],[205,110,988]],[[0,155,1320],[175,155,740],[350,155,1320],[525,155,740]],[[0,220,660]],[[0,60,1047],[120,60,1047],[240,60,1047]],[[0,85,1319],[120,110,988],[260,160,659]],[[0,80,659],[105,80,831],[210,80,988],[315,180,1319]]];
+const tonePatterns={
+ dawn:[[523,0,.38,'soft'],[659,.13,.42,'bell'],[784,.28,.5,'soft'],[1047,.45,.65,'bell']],
+ radar:[[1175,0,.12,'glass'],[1175,.18,.12,'glass'],[880,.48,.42,'soft']],
+ fall:[[988,0,.22,'wood'],[740,.18,.26,'wood'],[494,.38,.53,'bell']],
+ siren:[[1175,0,.18,'alarm'],[659,.2,.18,'alarm'],[1175,.4,.18,'alarm'],[659,.6,.18,'alarm'],[1175,.8,.24,'alarm']],
+ soft:[[523.25,0,.42,'soft'],[659.25,.25,.52,'soft']],double:[[740,0,.46,'bell'],[740,.32,.5,'bell']],chime:[[783.99,0,.65,'bell'],[1046.5,.18,.72,'bell'],[1318.51,.36,.78,'bell']],glass:[[1046.5,0,.65,'glass'],[1567.98,.17,.85,'glass']],drop:[[880,0,.28,'drop'],[1174.66,.25,.33,'drop'],[1567.98,.5,.38,'drop']],marimba:[[523.25,0,.25,'wood'],[659.25,.16,.25,'wood'],[783.99,.32,.36,'wood']],pulse:[[520,0,.18,'soft'],[520,.34,.18,'soft'],[520,.68,.18,'soft']],urgent:[[880,0,.2,'alarm'],[660,.25,.2,'alarm'],[880,.5,.2,'alarm'],[660,.75,.22,'alarm']]};
+
+const tonePrefs={},localLevels={};
+let soundLevel=100;
+const toneRate284=22050;
+function toneDuration284(kind){return Math.max(...(tonePatterns[tonePrefs[kind]]||tonePatterns.urgent).map(n=>n[1]+n[2]))+.04;}
+function synthTone284(kind){const notes=tonePatterns[tonePrefs[kind]]||tonePatterns.urgent,rate=toneRate284,out=new Float32Array(Math.ceil(toneDuration284(kind)*rate));for(const [f,start,duration,voice] of notes){const offset=Math.round(start*rate),length=Math.round(duration*rate);for(let i=0;i<length&&offset+i<out.length;i++){const t=i/rate,phase=2*Math.PI*f*t,attack=Math.min(1,t/.008),release=Math.min(1,(duration-t)/.045);let v=0;if(voice==='bell'||voice==='glass'){v=.70*Math.sin(phase)*Math.exp(-4*t)+.21*Math.sin(phase*(voice==='glass'?2.76:2.01))*Math.exp(-10*t)+.09*Math.sin(phase*4.12)*Math.exp(-18*t);}else if(voice==='wood'){v=(.86*Math.sin(phase)+.14*Math.sin(phase*4))*Math.exp(-10*t);}else if(voice==='drop'){v=Math.sin(phase+2.8*(1-Math.exp(-22*t)))*Math.exp(-8*t);}else if(voice==='alarm'){v=.83*Math.sin(phase)+.17*Math.sin(phase*3);}else{v=(.9*Math.sin(phase)+.1*Math.sin(phase*2))*Math.exp(-2*t);}out[offset+i]+=v*attack*release;}}let peak=0;for(const x of out)peak=Math.max(peak,Math.abs(x));const gain=.75*soundLevel/100*(localLevels[kind]??100)/100/Math.max(1,peak);for(let i=0;i<out.length;i++)out[i]*=gain;return out;}
+
+
+let ctx,current,master;
+const byId=id=>document.getElementById(id);
+function stop(){
+ if(current)current.stop();
+ current=null;
+ document.querySelectorAll('button.active').forEach(b=>b.classList.remove('active'));
+}
+byId('stop').onclick=stop;
+byId('vol').oninput=e=>{
+ byId('percent').textContent=e.target.value+'%';
+ if(master)master.gain.value=e.target.value/100;
+};
+function play(button,samples){
+ stop();
+ if(!ctx){
+   ctx=new AudioContext();
+   master=ctx.createGain();
+   master.gain.value=byId('vol').value/100;
+   master.connect(ctx.destination);
+ }
+ ctx.resume();
+ const source=ctx.createBufferSource();
+ source.buffer=ctx.createBuffer(1,samples.length,toneRate284);
+ source.buffer.copyToChannel(samples,0);
+ source.connect(master);current=source;
+ button.classList.add('active');
+ source.onended=()=>{if(current===source){current=null;button.classList.remove('active')}};
+ source.start();
+}
+function add(parent,name,make){
+ const b=document.createElement('button');
+ b.textContent='▶  '+name;
+ b.onclick=()=>play(b,make());byId(parent).append(b);
+}
+[[null,"Щелчок"],[null,"Подъём"],[null,"Два сигнала"],[null,"Сирена"],[null,"Гудок"],[null,"Три сигнала"],[null,"Спуск"],[null,"Аккорд"]].forEach(([,name],idx)=>add('board',name,()=>{
+ const out=new Float32Array(toneRate284*.72);
+ for(const [start,len,hz] of tunes[idx]){
+  for(let n=0;n<len*toneRate284/1000;n++){
+   const t=n/toneRate284;
+   out[Math.round(start*toneRate284/1000)+n]=.42*Math.sin(2*Math.PI*hz*t)*Math.min(1,t*500,(len/1000-t)*500);
+  }
+ }
+ return out;
+}));
+[["dawn","Рассвет"],["radar","Радар"],["fall","Спуск"],["siren","Сирена"],["chime","Колокольчик"],["glass","Хрустальный звон"],["drop","Капли"],["marimba","Маримба"],["soft","Мягкая мелодия"],["double","Двойной звонок"],["pulse","Импульс"],["urgent","Тревога"]].forEach(([key,name])=>add('phone',name,()=>{
+ tonePrefs.test=key;return synthTone284('test');
+}));
+</script></body></html>

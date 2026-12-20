@@ -16,30 +16,46 @@ for(let y=0;y<240;y++)for(let x=0;x<320;x++){
 }
 console.log(count,'grid positions OK');
 const sig=fs.readFileSync(path+'CydSignals.h','utf8');
-let pattern=sig.slice(sig.indexOf('    if(age>=1500'),sig.indexOf('    rgb(light);')).replace(/bool valid=false;[^]*?valid=true;/,'').replace('uint8_t light','let light').replace('bool play','let play').replace('1U<<(age/500)','1<<Math.floor(age/500)');
-const pulses=sig.split('static bool pulse(uint8_t pattern,uint32_t age){')[1].split('}')[0];
+// Simulate actual DAC phrases and alert priorities from the sketch.
+const tunes=JSON.parse(sig.split('tunes[8][4]=')[1].split(';')[0].replaceAll('{','[').replaceAll('}',']'));
+assert.equal(tunes.length,8);
+function note(pattern,ms){
+  const n=tunes[pattern&7].find(([start,len])=>ms>=start && ms<start+len);
+  return n?n[2]:0;
+}
 const colors=sig.split('static uint8_t flashColor(uint8_t color){')[1].split('}')[0];
-let simulate=new Function('flags','level','age','effect','t','valid','rhythm=0','palette=0','preview=0',
-  'function pulse(pattern,age){'+pulses+'} function flashColor(color){'+colors+'}'+'const NONE=0,PRESS=1,ACCEPT=2,TEST_SOUND=3,TEST_RGB=4,STATUS=1,ALARM=2,CLICK=4,SAVED=8,WARN=16,FLASH=32,SUCCESS=64,EVENTS=128;'+pattern+';return [light,!!play]');
-for(let flags=0;flags<256;flags++)for(let e=0;e<5;e++)for(let t of [0,219,220,249,250,499,500,2999,3000]){
- assert.deepEqual(simulate(flags,2,0,e,t,true),[(flags&1)&&t%500<250?1:0,!!(flags&2)&&t%3000<220]);
+const pattern=sig.slice(sig.indexOf('    if(age>=1500'),sig.indexOf('    output(hz'))
+  .replace(/bool valid=false;[^]*?valid=true;/,'')
+  .replace(/uint(8|16)_t/g,'let')
+  .replace('1U<<(age/500)','1<<Math.floor(age/500)')
+  .replace('rgb(light);','');
+const simulate=new Function('flags','level','age','effect','t','valid','sounds','palette','preview','note',
+  'function flashColor(color){'+colors+'}'+
+  'const NONE=0,PRESS=1,ACCEPT=2,TEST_SOUND=3,TEST_RGB=4,STATUS=1,ALARM=2,CLICK=4,SAVED=8,WARN=16,FLASH=32,SUCCESS=64,EVENTS=128;'+
+  pattern+';return [light,hz,sound>>3]');
+const defaults=[0,1,2,3];
+for(let flags=0;flags<256;flags++)for(let e=0;e<5;e++)for(let t of [0,154,155,175,250,499,500,680,2999,3000]){
+  const out=simulate(flags,2,0,e,t,true,defaults,0,0,note);
+  assert.deepEqual(out,[(flags&1)&&t%500<250?1:0,(flags&2)?note(3,t%3000):0,0]);
 }
-for(let t of [0,27,28,47,48,105,106,165,166,200]){
- assert.equal(simulate(255,0,t,1,t,true)[1],t<28);
- assert.equal(simulate(255,0,t,2,t,true)[1],t<48||t>=106&&t<166);
-}
-for(let i=0;i<3;i++){
-  assert.equal(simulate(255,0,20,1,0,true,0,i)[0],[6,5,7][i]);
-  assert.equal(simulate(0,0,20,4,0,true,0,0,i)[0],[6,5,7][i]);
-  assert.equal(simulate(255,1,20,4,0,true,0,0,i)[0],3);
-  assert.equal(simulate(0,1,20,3,0,true,0,0,i)[1],false);
-  for(let t=0;t<400;t++){
-    const expected=[t<48||(t>=106&&t<166),t<125,t<55||(t>=120&&t<175)||(t>=240&&t<295)];
-    assert.equal(simulate(0,0,t,3,0,true,0,0,i)[1],expected[i]);
+for(let choice=0;choice<32;choice++){
+  const sounds=Array(4).fill(choice);
+  for(let t=0;t<720;t++){
+    const expected=note(choice,t);
+    for(const [level,e] of [[0,1],[0,2],[0,3],[1,1],[2,3]]){
+      const out=simulate(255,level,t,e,t,true,sounds,0,choice,note);
+      assert.equal(out[1],expected);
+      assert.equal(out[2],choice>>3);
+    }
   }
 }
-console.log('Alarm priority, switches and click patterns OK');
-
+for(let i=0;i<3;i++){
+  assert.equal(simulate(255,0,20,1,0,true,defaults,i,0,note)[0],[6,5,7][i]);
+  assert.equal(simulate(0,0,20,4,0,true,defaults,0,i,note)[0],[6,5,7][i]);
+  assert.equal(simulate(255,1,20,4,0,true,defaults,0,i,note)[0],3);
+  assert.equal(simulate(0,1,20,3,0,true,defaults,0,i,note)[1],0);
+}
+console.log('Eight melodies, four DAC levels, RGB and alarm priority OK');
 
 const displayHit = new Function('x','y','top','step','height','count',
   'let hit=-1;' +

@@ -1,8 +1,8 @@
 {
   "board": "ESP32-2432S028R",
-  "version": "V1.1.36-CYD9",
-  "file": "DISTILLER-CYD9.app.bin",
-  "size": 1642624,
-  "sha256": "0a43117fcaf9d81a49f6d1d45db6cef9e4f1883d5bee9247a4b65f25bea4e77e",
-  "changelog": "Контрастные плитки чёрной темы. Настройки динамика P4 и RGB из веб-панели, выбор ритма и цвета."
+  "version": "V1.1.36-CYD10",
+  "file": "DISTILLER-CYD10.app.bin",
+  "size": 1646240,
+  "sha256": "62c153cfc0a7b7c9d39b7f4248a5900a9c1c1404b029c6cad43a816293705377",
+  "changelog": "8 сигналов динамика и 12 мелодий браузера. Громкость и выбор звука для каждого события."
 }

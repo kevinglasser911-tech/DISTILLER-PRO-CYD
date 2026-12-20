@@ -1,6 +1,6 @@
 #pragma once
 #include <Update.h>
-#include <mbedtls/sha256.h>
+
 #include <esp_ota_ops.h>
 #include "ota_guard.h"
 
@@ -14,11 +14,10 @@ static const char* otaMessage="Выберите файл прошивки";
 static bool otaOlderAllowed=false;
 // Browser OTA: HTTPS terminates in the browser. Check the streamed bytes
 // before Update.end can select the new boot partition. No TLS heap needed.
-static mbedtls_sha256_context otaSha131;
 static bool otaShaActive131=false,otaVerified131=false;
 static char otaExpectedSha131[65]={},otaExpectedVersion131[32]={};
 static void otaClearDigest131(){
-  if(otaShaActive131)mbedtls_sha256_free(&otaSha131);
+
   otaShaActive131=false;otaVerified131=false;otaExpectedSha131[0]=otaExpectedVersion131[0]=0;
 }
 static bool otaDigestBegin131(const String& sha,const String& version){
@@ -26,13 +25,8 @@ static bool otaDigestBegin131(const String& sha,const String& version){
   for(size_t i=0;i<64;i++){char c=sha[i];if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;}
   if(otaCompareVersion(version.c_str(),DISTILLER_FIRMWARE_VERSION)<=0)return false;
   sha.toCharArray(otaExpectedSha131,sizeof(otaExpectedSha131));version.toCharArray(otaExpectedVersion131,sizeof(otaExpectedVersion131));
-  mbedtls_sha256_init(&otaSha131);otaShaActive131=true;
-  return mbedtls_sha256_starts(&otaSha131,0)==0;
-}
-static bool otaDigestFinish131(){
-  uint8_t digest[32];if(mbedtls_sha256_finish(&otaSha131,digest)!=0)return false;
-  char hex[65];for(unsigned i=0;i<32;i++)snprintf(hex+i*2,3,"%02x",(unsigned)digest[i]);
-  return !strcmp(hex,otaExpectedSha131);
+  otaShaActive131=true;
+  return true;
 }
 static constexpr bool otaAutoRollbackSupported116(){
 #if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
@@ -43,40 +37,12 @@ static constexpr bool otaAutoRollbackSupported116(){
 }
 static OtaMarkerScan otaScan;
 static uint8_t otaHeader[36];static size_t otaHeaderUsed=0;
-static float otaMinimumVoltage(){return fmaxf(3.65f,batteryCfg.lowVoltage+0.15f);}
-static bool otaPowerOk(){return recoveryOnly || (batterySensorOk && batteryVoltage>=otaMinimumVoltage());}
-static bool otaPowerFresh(){if(recoveryOnly)return true;const uint16_t raw=readBatteryAdcAverage();const float v=raw*BATTERY_ADC_SCALE*batteryCfg.calibration;return otaPowerOk()&&raw>8&&raw<2400&&isfinite(v)&&v>=otaMinimumVoltage()&&v<=4.50f;}
-
-
-static void otaSerialInfo() {
-#if ARDUINO_USB_CDC_ON_BOOT
-  if(!Serial.available())return;
-  int c=Serial.read();
-  if(c=='R') {
-    if(onlineOtaBusy || cfg.processMode!=0 || tgBusy || wifiTrial || webWifiScanStarted || otaStarted){Serial.println("Reset refused: device busy");return;}
-    if(!safeClear281()){Serial.println("Safety backup clear FAILED");return;}
-    Preferences p;if(p.begin("dp30-online",false)){p.clear();p.end();}if(p.begin("dp25-ha",false)){p.clear();p.end();}if(p.begin("dp25-ui",false)){p.clear();p.end();}WifiStore empty={};if(!syncWifiMirror(empty)){Serial.println("Wi-Fi reset FAILED");return;}
-    for(int i=0;i<EEPROM_SIZE;i++) EEPROM.write(i,0xFF);
-    if(EEPROM.commit()){Serial.println("Factory reset; rebooting");delay(150);ESP.restart();}
-    else Serial.println("Factory reset FAILED");
-    return;
-  }
-  if(c=='W') {
-    if(onlineOtaBusy || cfg.processMode!=0 || tgBusy || wifiTrial || webWifiScanStarted || otaStarted){Serial.println("Radio test refused: device busy");return;}
-    radioTestRequest=RADIO_TEST_MAGIC;Serial.println("Restart into radio-only recovery");delay(100);ESP.restart();return;
-  }
-  if(c=='o'||c=='O') {
-    radioReport("USB request");
-    Serial.printf("AP: %s; IP: %s; STA: %s\n",wifiAPEnabled?WiFi.softAPSSID().c_str():"OFF",WiFi.softAPIP().toString().c_str(),WiFi.localIP().toString().c_str());
-  }
-#endif
-}
 static size_t otaCapacity(){
   const esp_partition_t* part=esp_ota_get_next_update_partition(nullptr);
   return part && part!=esp_ota_get_running_partition()?part->size:0;
 }
 static bool otaIdle(){
-  return !onlineOtaBusy && cfg.processMode==0 && !tgBusy && !wifiTrial && !webWifiScanStarted && !apPendingAction && !otaRebootAt;
+  return !recoveryOnly && !cydCal.active && settingsStorageReady && !batteryCritical() && !onlineOtaBusy && cfg.processMode==0 && !tgBusy && !wifiTrial && !webWifiScanStarted && !apPendingAction && !otaRebootAt;
 }
 static void otaFail(int code,const char* msg){
   if(otaStarted)Update.abort();
@@ -92,7 +58,6 @@ static void otaUpload(){
     otaClearDigest131();otaSeen=true;otaComplete=false;otaWritten=0;otaExpected=0;otaHeaderUsed=0;otaScan=OtaMarkerScan{};otaOlderAllowed=webServer.header("X-OTA-Older")=="1";
     if(!otaRequestOk()){otaFail(403,"Откройте штатную веб-панель для обновления");return;}
     if(!otaIdle()){otaFail(409,"Остановите процесс и дождитесь завершения сетевых операций");return;}
-    if(recoveryOnly && digitalRead(ENC_KEY_PIN)!=LOW){otaFail(403,"В аварийном режиме удерживайте кнопку энкодера при начале загрузки");return;}
     size_t cap=otaCapacity();
     if(!cap){otaFail(409,"Нет раздела OTA. Прошейте через USB с Minimal SPIFFS");return;}
     const String size=webServer.header("X-OTA-Size");
@@ -103,27 +68,32 @@ static void otaUpload(){
     const String expectedSha=webServer.header("X-OTA-SHA256"),expectedVersion=webServer.header("X-OTA-Version");
     if(expectedSha.length()||expectedVersion.length()){
       if(recoveryOnly||otaOlderAllowed||!otaDigestBegin131(expectedSha,expectedVersion)){otaFail(400,"Некорректная SHA-256 или версия интернет-обновления");return;}
-      if(!otaPowerFresh()){otaFail(409,"Подключите стабильное питание USB");return;}
+      if(batteryCritical()){otaFail(409,"Подключите стабильное питание USB");return;}
     }
     if(!network117.acquire(NET_LOCAL117)){otaFail(409,"Сеть занята, повторите загрузку");return;}
     tgCloseSession(); // otaIdle() ruled out an active Telegram worker.
     haPause116.store(true);
     if(!recoveryOnly&&(eepromBatch||(EEPROM.dirty()&&!persistEeprom()))){otaFail(500,"Ошибка записи настроек во Flash. Обновление остановлено");return;}
     if(!Update.begin(otaExpected,U_FLASH)){otaFail(500,"Не удалось выделить ресурсы или начать запись Flash. Проверьте RAM и раздел OTA");return;}
-    otaStarted=true;otaHttpCode=400;otaMessage="Незавершённая загрузка";
+    otaStarted=true;
+    if(otaShaActive131 && !Update.setSHA256(otaExpectedSha131)){
+      otaFail(500,"Ошибка инициализации SHA-256");
+      return;
+    }
+    otaHttpCode=400;otaMessage="Незавершённая загрузка";
   }else if(u.status==UPLOAD_FILE_WRITE && otaStarted){
     if(u.currentSize>otaExpected-otaWritten){otaFail(400,"Размер не совпадает");return;}
-    if(otaShaActive131&&mbedtls_sha256_update(&otaSha131,u.buf,u.currentSize)!=0){otaFail(500,"Ошибка вычисления SHA-256");return;}
     size_t pos=0;otaScan.feed(u.buf,u.currentSize);
-    if(otaHeaderUsed<sizeof(otaHeader)){while(pos<u.currentSize&&otaHeaderUsed<sizeof(otaHeader))otaHeader[otaHeaderUsed++]=u.buf[pos++];if(otaHeaderUsed==sizeof(otaHeader)){if(!otaAppHeader(otaHeader,sizeof(otaHeader))){otaFail(400,"Нужен образ приложения ESP32-C3, не bootloader или merged BIN");return;}if(Update.write(otaHeader,sizeof(otaHeader))!=sizeof(otaHeader)){otaFail(500,"Ошибка записи заголовка");return;}}}
+    if(otaHeaderUsed<sizeof(otaHeader)){while(pos<u.currentSize&&otaHeaderUsed<sizeof(otaHeader))otaHeader[otaHeaderUsed++]=u.buf[pos++];if(otaHeaderUsed==sizeof(otaHeader)){if(!otaAppHeader(otaHeader,sizeof(otaHeader))){otaFail(400,"Нужен образ приложения ESP32 CYD, не bootloader или merged BIN");return;}if(Update.write(otaHeader,sizeof(otaHeader))!=sizeof(otaHeader)){otaFail(500,"Ошибка записи заголовка");return;}}}
     if(pos<u.currentSize&&Update.write(u.buf+pos,u.currentSize-pos)!=u.currentSize-pos){otaFail(500,"Ошибка записи Flash");return;}
     otaWritten+=u.currentSize;yield();
   }else if(u.status==UPLOAD_FILE_END && otaStarted){
     if(otaWritten!=otaExpected||u.totalSize!=otaExpected){otaFail(400,"Файл получен не полностью");return;}
+    if(!otaScan.result()[0]){otaFail(400,"Нужен файл приложения CYD8 или новее");return;}
     if(!otaOlderAllowed&&otaCompareVersion(otaScan.result(),DISTILLER_FIRMWARE_VERSION)<0){otaFail(409,"Старая или неопределённая версия: требуется отдельное подтверждение");return;}
     if(otaShaActive131){
-      if(strcmp(otaScan.result(),otaExpectedVersion131)||!otaDigestFinish131()){otaFail(400,"SHA-256 или версия образа не совпадает. Старая прошивка сохранена");return;}
-      if(!otaPowerFresh()){otaFail(409,"Питание нестабильно. Старая прошивка сохранена");return;}
+      if(strcmp(otaScan.result(),otaExpectedVersion131)){otaFail(400,"SHA-256 или версия образа не совпадает. Старая прошивка сохранена");return;}
+      if(batteryCritical()){otaFail(409,"Питание нестабильно. Старая прошивка сохранена");return;}
       otaVerified131=true;
     }
     otaComplete=true; // Commit only in final POST handler.
@@ -134,8 +104,8 @@ static void otaUpload(){
 static void otaRoutes(){
   webServer.on("/api/ota",HTTP_GET,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/ota");
     const bool idle=otaIdle();const uint8_t owner=network117.owner();const bool fresh=webServer.arg("prepare")=="1"&&idle&&owner==NET_NONE117;
-    String j;j.reserve(384);j=F("{\"capacity\":");j+=String(otaCapacity());j+=",\"autoRollbackSupported\":";j+=otaAutoRollbackSupported116()?"true":"false";j+=",\"idle\":";j+=idle?"true":"false";j+=",\"version\":\"";j+=DISTILLER_FIRMWARE_VERSION;j+=F("\",\"marker\":\"");j+=otaVersionMarker271;j+=F("\",\"powerOk\":");j+=otaPowerOk()?"true":"false";
-    j+=F(",\"powerFresh\":");if(fresh)j+=otaPowerFresh()?"true":"false";else j+=F("null");
+    String j;j.reserve(384);j=F("{\"capacity\":");j+=String(otaCapacity());j+=",\"autoRollbackSupported\":";j+=otaAutoRollbackSupported116()?"true":"false";j+=",\"idle\":";j+=idle?"true":"false";j+=",\"version\":\"";j+=DISTILLER_FIRMWARE_VERSION;j+=F("\",\"marker\":\"");j+=otaVersionMarker271;j+=F("\",\"powerOk\":");j+=!batteryCritical()?"true":"false";
+    j+=F(",\"powerFresh\":");if(fresh)j+=!batteryCritical()?"true":"false";else j+=F("null");
     j+=F(",\"networkOwner\":");j+=String(owner);j+=F(",\"storageReady\":");j+=(recoveryOnly||(settingsStorageReady&&!eepromBatch))?"true":"false";
     j+=F(",\"heapFree\":");j+=String(ESP.getFreeHeap());j+=F(",\"maxFreeBlock\":");j+=String(ESP.getMaxAllocHeap());j+=F(",\"recovery\":");j+=recoveryOnly?"true":"false";
     j+=F(",\"bootId\":");j+=String(eventBoot);j+="}";

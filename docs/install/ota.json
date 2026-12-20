@@ -1,0 +1,8 @@
+{
+  "board": "ESP32-2432S028R",
+  "version": "V1.1.36-CYD8",
+  "file": "DISTILLER-CYD8.app.bin",
+  "size": 1638672,
+  "sha256": "ef5919ebea859c04df0641178f8074888d5d264cfb3837ac63c40399bc6d52dd",
+  "changelog": "Обновление из файла и через GitHub. Загрузка двух ядер ESP32 в веб-панели."
+}

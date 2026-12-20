@@ -1,4 +1,4 @@
-[![DISTILLER PRO · CYD7 — мониторинг температуры на экране и в браузере](docs/cover.png)](https://kevinglasser911-tech.github.io/DISTILLER-PRO-CYD/)
+[![DISTILLER PRO · CYD8 — мониторинг температуры на экране и в браузере](docs/cover.png)](https://kevinglasser911-tech.github.io/DISTILLER-PRO-CYD/)
 
 <div align="center">
 
@@ -26,17 +26,25 @@
 <a id="install"></a>
 ## Установка и обновление
 
-**V1.1.36-CYD7** рассчитана на ESP32-2432S028R с двумя USB, памятью 4 МБ, дисплеем ST7789 320 × 240 и резистивной панелью XPT2046. Проверьте контроллер по документации продавца. У похожих плат встречается ILI9341. Для ESP32-C3 есть [отдельный проект](https://github.com/kevinglasser911-tech/DISTILLER-PRO).
+**V1.1.36-CYD8** рассчитана на ESP32-2432S028R с двумя USB, памятью 4 МБ, дисплеем ST7789 320 × 240 и резистивной панелью XPT2046. Проверьте контроллер по документации продавца. У похожих плат встречается ILI9341. Для ESP32-C3 есть [отдельный проект](https://github.com/kevinglasser911-tech/DISTILLER-PRO).
 
 | Что хотите сделать | Файл | Адрес записи |
 | --- | --- | --- |
-| Обновить CYD1–6 с разметкой min_spiffs и активным app0 | [Скачать app.bin](https://raw.githubusercontent.com/kevinglasser911-tech/DISTILLER-PRO-CYD/main/docs/install/DISTILLER-CYD7.app.bin) | `0x10000` без Erase all |
-| Установить с нуля или восстановить плату | [Скачать factory.bin](https://raw.githubusercontent.com/kevinglasser911-tech/DISTILLER-PRO-CYD/main/docs/install/DISTILLER-CYD7.factory.bin) | `0x0` |
+| Обновить CYD1–7 с разметкой min_spiffs и активным app0 | [Скачать app.bin](https://raw.githubusercontent.com/kevinglasser911-tech/DISTILLER-PRO-CYD/main/docs/install/DISTILLER-CYD8.app.bin) | `0x10000` без Erase all |
+| Установить с нуля или восстановить плату | [Скачать factory.bin](https://raw.githubusercontent.com/kevinglasser911-tech/DISTILLER-PRO-CYD/main/docs/install/DISTILLER-CYD8.factory.bin) | `0x0` |
 
 > [!WARNING]
 > Полный образ стирает настройки, историю и калибровку. Сохраните нужные данные до записи. Если разметка или активный раздел неизвестны, сначала уточните их.
 
 Для первой установки откройте [USB-установщик](https://kevinglasser911-tech.github.io/DISTILLER-PRO-CYD/#usb) в Chrome или Edge на компьютере. Для ручной записи выберите нужный файл и адрес в [ESP Tool](https://espressif.github.io/esptool-js/). [Контрольные суммы SHA-256](docs/install/SHA256SUMS.txt)
+
+## Обновление через веб-панель
+
+С CYD1–7 переходите на CYD8 по USB. После установки откройте /panel → Настройки → Обновление. Для ручной установки выберите файл DISTILLER-CYD8.app.bin или приложение более новой версии. Для проверки через GitHub браузеру нужен доступ к интернету и плате одновременно. Перед записью остановите процесс, отключите нагрев и обеспечьте стабильное питание по USB.
+
+После первой успешной OTA активный раздел может смениться. Для следующих обновлений пользуйтесь веб-панелью. Полный образ factory.bin предназначен для установки по USB со стиранием данных.
+
+Загрузка процессора показывает среднее по обоим ядрам за две секунды. После запуска дождитесь первого опроса.
 
 ## Меню «Дисплей»
 
@@ -58,7 +66,7 @@
 3. **Сигналы.** Откройте «Сигналы → Свет» и проверьте RGB. Для проверки звука понадобится динамик на P4. Предупреждение и аварийный сигнал включаются отдельно.
 
 <details>
-<summary><b>Калибровка в CYD7 — как исправить неточные касания</b></summary>
+<summary><b>Калибровка в CYD8 — как исправить неточные касания</b></summary>
 
 Откройте «Меню → Дисплей → Калибровка». Если трудно попасть в меню, удерживайте главный экран мониторинга 2,5 секунды. Повторите пять касаний. Для отмены не трогайте экран 30 секунд. Отмена доступна, когда уже есть сохранённая калибровка.
 
@@ -112,6 +120,7 @@ arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs DISTILLE
 node tests/menu.cjs
 node tests/calibration.cjs
 node tests/install.cjs
+node tests/ota.cjs
 ~~~
 
 </details>
@@ -120,4 +129,4 @@ node tests/install.cjs
 
 [Руководство на русском](START_RU.txt) · [Фотографии платы](https://www.ebay.co.uk/itm/197167870931) · [Ревизии CYD](https://macsbug.wordpress.com/2025/04/18/cyds-note-2025/) · [Паспорт DS18B20](https://www.analog.com/media/en/technical-documentation/data-sheets/ds18b20.pdf)
 
-CYD7 прошла сборку и программные тесты. Проверка на физической плате ещё нужна. Перед эксплуатацией сверьте показания с независимым термометром и проверьте сигналы. Прибор служит для вспомогательной индикации.
+CYD8 прошла сборку и программные тесты. Проверка на физической плате ещё нужна. Перед эксплуатацией сверьте показания с независимым термометром и проверьте сигналы. Прибор служит для вспомогательной индикации.

@@ -48,47 +48,33 @@ static uint32_t chipId32(){return (uint32_t)ESP.getEfuseMac();}
 static unsigned heapFragmentation(){uint32_t h=ESP.getFreeHeap();return h?100U-(uint32_t)((uint64_t)ESP.getMaxAllocHeap()*100U/h):0;}
 
 
-// Sample scheduled task occupancy on the single-core C3. Not exact CPU cycle accounting.
-// The tick ISR must remain safe with the flash cache disabled (including OTA).
-#if INCLUDE_xTaskGetIdleTaskHandle && INCLUDE_xTaskGetCurrentTaskHandle && !configUSE_TICKLESS_IDLE
-#include <esp_freertos_hooks.h>
-#include <esp_memory_utils.h>
-static DRAM_ATTR TaskHandle_t healthIdleTask=nullptr;
-static DRAM_ATTR volatile uint32_t healthTicks=0, healthBusyTicks=0;
-static portMUX_TYPE healthMux=portMUX_INITIALIZER_UNLOCKED;
-static bool healthCpuAvailable=false;
-static uint32_t healthLastMs=0,healthPrevTicks=0,healthPrevBusy=0;
+// Arduino-ESP32 4.0.0 counts task runtime in microseconds on each core.
 static int healthCpuPercent=-1;
-static void IRAM_ATTR healthTickHook(){
-  if(xTaskGetCurrentTaskHandle()!=healthIdleTask)healthBusyTicks=healthBusyTicks+1;
-  healthTicks=healthTicks+1;
-}
-static void healthCpuBegin(){
-  if(!esp_ptr_in_iram(reinterpret_cast<const void*>(xTaskGetCurrentTaskHandle)))return;
-  healthIdleTask=xTaskGetIdleTaskHandle();
-  if(!healthIdleTask)return;
-  healthLastMs=millis();
-  healthCpuAvailable=esp_register_freertos_tick_hook_for_cpu(healthTickHook,0)==ESP_OK;
-}
+static uint32_t previousIdle[configNUMBER_OF_CORES]={};
+static uint32_t previousSample=0;
 static void healthCpuSample(){
-  if(!healthCpuAvailable)return;
-  const uint32_t now=millis();
-  if(now-healthLastMs<2000U)return;
-  portENTER_CRITICAL(&healthMux);
-  const uint32_t ticks=healthTicks,busy=healthBusyTicks;
-  portEXIT_CRITICAL(&healthMux);
-  const uint32_t dt=ticks-healthPrevTicks,db=busy-healthPrevBusy;
-  healthPrevTicks=ticks;healthPrevBusy=busy;healthLastMs=now;
-  healthCpuPercent=dt>=10U&&db<=dt?int((uint64_t(db)*100U+dt/2U)/dt):-1;
+  const uint32_t now=micros();
+  const uint32_t elapsed=now-previousSample;
+  if(previousSample && elapsed<2000000U)return;
+  uint64_t idle=0;
+  for(int core=0;core<configNUMBER_OF_CORES;core++){
+    TaskStatus_t task{};
+    vTaskGetInfo(xTaskGetIdleTaskHandleForCore(core),&task,pdFALSE,eInvalid);
+    const uint32_t total=task.ulRunTimeCounter;
+    const uint32_t delta=total-previousIdle[core];
+    previousIdle[core]=total;
+    idle+=delta>elapsed?elapsed:delta;
+  }
+  if(previousSample){
+    const uint64_t capacity=uint64_t(elapsed)*configNUMBER_OF_CORES;
+    healthCpuPercent=int(((capacity-idle)*100+capacity/2)/capacity);
+  }
+  previousSample=now;
 }
-static int healthCpuValue(){return healthCpuAvailable?healthCpuPercent:-1;}
-#else
-static void healthCpuBegin(){}
-static void healthCpuSample(){}
-static int healthCpuValue(){return -1;}
-#endif
+static void healthCpuBegin(){healthCpuSample();}
+static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD7"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD8"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -1775,7 +1761,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD7","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD8","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -3923,6 +3909,7 @@ static bool startBootRadio(){
 }
 
 // Recovery is deliberately isolated from all normal TFT/sensor/EEPROM handlers.
+#include "ota_update.h"
 // It exposes only health, app OTA and an explicit retry of normal startup.
 static void startRecoveryServer(uint32_t stage){
   recoveryOnly=true; recoveryStage=stage;
@@ -3997,6 +3984,7 @@ void startAccessPoint() {
     // Только заголовки для сжатия и совместимости веб-запросов, без HTTP Basic.
     const char* headers[] = {"Accept-Encoding", "If-None-Match", "X-Requested-With", "X-Thermo-Key", "X-OTA-Request", "X-OTA-Size", "X-OTA-SHA256", "X-OTA-Version", "X-OTA-Older","Origin","Sec-Fetch-Site"};
     webServer.collectHeaders(headers,sizeof(headers)/sizeof(headers[0]));
+    otaRoutes();
     webServer.on("/", HTTP_GET, []() {
       snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/");
       if(!wifiStaConfigured || (wifiAPEnabled && !homeWifiConnectedNow())) {sendSetup122();return;}
@@ -4296,7 +4284,14 @@ void handleWebServer() {
   // Раздельно измеряем HTTP и обслуживание Wi-Fi, чтобы найти источник паузы.
   const uint32_t httpStarted = millis();
   loopCurrentHttpUri[0]=0;
-  if (webServerStarted) webServer.handleClient();
+  if (webServerStarted) {
+    webServer.handleClient();
+    // Multipart callbacks run synchronously. Clean up malformed or interrupted requests.
+    if(otaSeen && !otaRebootAt){
+      otaFail(400,"Передача прервана");
+      otaSeen=false;
+    }
+  }
   if(otaRebootAt)return;
   // Pump only after WebServer has released its request; no wait for TCP.
   const uint32_t routeElapsed=millis()-httpStarted;

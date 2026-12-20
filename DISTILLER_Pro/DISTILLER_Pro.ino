@@ -11,7 +11,7 @@
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
-#include "tft_compact113.h"
+#include "tft_hardware113.h"
 #include "tft_font130.h"
 #include <U8g2_for_Adafruit_GFX.h>
 #include <OneWire.h>
@@ -74,7 +74,7 @@ static void healthCpuSample(){
 static void healthCpuBegin(){healthCpuSample();}
 static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD15"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD16"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -90,16 +90,13 @@ static int healthCpuValue(){return healthCpuPercent;}
 SPIClass touchBus(HSPI);
 XPT2046_Touchscreen panel(33);
 Adafruit_ST7789 tftWide113(TFT_CS, TFT_DC, TFT_RST);
-Adafruit_ST7735 tftSmall113(TFT_CS, TFT_DC, TFT_RST);
-TftCompact113 tftCompact113(tftSmall113);
-static Adafruit_GFX* activeTft113=&tftWide113;
-#define tft (*activeTft113) // common GFX surface; native path unchanged for ST7789
+#define tft tftWide113
 static TftHardware113 tftHardwareActive113, tftHardwareSaved113;
-static void tftHardwareLoad113(){Preferences p;if(p.begin("dp113-tft",true)){tftHardwareSaved113=tftHardwareUnpack113(p.getUInt("profile",0));p.end();}tftHardwareActive113=tftHardwareSaved113;}
-static bool tftHardwareSave113(const TftHardware113& next){Preferences p;if(!p.begin("dp113-tft",false))return false;uint32_t packed=tftHardwarePack113(next);bool ok=p.putUInt("profile",packed)==sizeof(uint32_t)&&p.getUInt("profile",0)==packed;p.end();if(ok)tftHardwareSaved113=next;return ok;}
+static void tftHardwareLoad113(){Preferences p;if(p.begin("dp113-tft",true)){tftHardwareSaved113=tftHardwareUnpack113(p.getUInt("profile",0));p.end();}tftHardwareSaved113.model=tftHardwareSaved113.tab=tftHardwareSaved113.invert=0;tftHardwareActive113=tftHardwareSaved113;}
+static bool tftHardwareSave113(TftHardware113 next){next.model=next.tab=next.invert=0;Preferences p;if(!p.begin("dp113-tft",false))return false;uint32_t packed=tftHardwarePack113(next);bool ok=p.putUInt("profile",packed)==sizeof(uint32_t)&&p.getUInt("profile",0)==packed;p.end();if(ok)tftHardwareSaved113=next;return ok;}
 
 U8G2_FOR_ADAFRUIT_GFX u8g2;
-U8G2_FOR_ADAFRUIT_GFX compactFont113;
+
 
 OneWire oneWire(ONE_WIRE_PIN);
 DallasTemperature sensors(&oneWire);
@@ -1003,14 +1000,14 @@ String buildWifiJson() {
   j += "}";
   return j;
 }
-// ESP32-C3 использует один радиоканал для AP и STA. Сканируем домашнюю сеть,
+// ESP32 использует один радиоканал для AP и STA. Сканируем домашнюю сеть,
 // затем выставляем SoftAP на тот же канал, чтобы подключение STA не уводило
 // телефон с канала точки доступа.
 void connectHomeNetwork(bool restartAp) {
   (void)restartAp; // Точку доступа не перезапускаем: это обрывало HTTP-сессию.
   if (!wifiStaConfigured || homeSSID.length() == 0) return;
 
-  // ESP32-C3 имеет один радиоканал для AP и STA. Сканирование выполняется
+  // ESP32 имеет один радиоканал для AP и STA. Сканирование выполняется
   // только асинхронно отдельным HTTP-обработчиком; loop() не блокируется.
   // Не пересоздаём SoftAP — сохраняем DHCP/IP и подключённых клиентов.
   // Не вызываем WiFi.mode(): смена режима может сбросить уже работающий STA.
@@ -1333,17 +1330,14 @@ void updateSensors() {
 // ============================================================
 // Текст TFT и меню
 void russianText(int x,int y,const char *str,uint16_t color,uint16_t background) {
-  if(tftHardwareActive113.model==1){
-    tft.fillRect(x,y-12,u8g2.getUTF8Width(str),14,background);
-    u8g2.setFontMode(1);
-  }else u8g2.setFontMode(0);
+  u8g2.setFontMode(0);
   u8g2.setForegroundColor(color);u8g2.setBackgroundColor(background);
   u8g2.drawUTF8(x,y,str);
 }
 // Укорачивает текст по границе UTF-8, чтобы не обрезать кириллицу.
 void uiLabel(int x,int baseline,int maxWidth,const char *label,uint16_t color,uint16_t bg) {
   // Без динамических String: при листании меню раньше создавались десятки
-  // мелких heap-объектов и постоянно переразмещалась память ESP32-C3.
+  // мелких heap-объектов и постоянно переразмещалась память ESP32.
   char text[96];
   if (!label) label="";
   size_t bytes=strlen(label);
@@ -1380,7 +1374,7 @@ void drawUiIcon(uint8_t id,int x,int y,uint16_t c) {
     tft.drawLine(x,y-4,x-4,y,c);tft.drawLine(x,y+4,x-4,y,c);break;
   }
 }
-// Native 320x240 status bar. The 160x128 screen has its own compact renderer.
+// Native 320x240 status bar.
 static void drawPhoneWifi136(int bars){
   const int x=235;
   uint16_t color=bars<0?uiColor(ORANGE):bars==0?uiMuted():uiText();
@@ -1554,7 +1548,7 @@ static void formatTftTemperature130(uint8_t ch,char* value,size_t size){
 static bool refreshTftScale130(){
   unsigned longest=2;
   for(uint8_t i=0;i<currentCount;++i){char val[22];formatTftTemperature130(currentMap[i],val,sizeof(val));unsigned len=strlen(val);if(len>longest)longest=len;}
-  const auto next=tftLayoutScale130(tftHardwareActive113.model==1,screenCfg.layout,currentCount,displayFontChoice,longest);
+  const auto next=tftLayoutScale130(screenCfg.layout,currentCount,displayFontChoice,longest);
   const bool changed=next.x!=currentNumberScale130.x||next.y!=currentNumberScale130.y;
   currentNumberScale130=next;return changed;
 }
@@ -1625,47 +1619,8 @@ void drawChannelValue(CardBox b,uint8_t ch){
     if(fill>0)tft.fillRoundRect(b.x+10,b.y+b.h-15,fill,4,2,uiSeverity(state));
   }
 }
-// Native-resolution home screen for ST7735S: text stays readable, unlike
-// the scaled legacy settings screens. Only changed cards are repainted.
-static void compactLabel113(int x,int y,int maxWidth,const char* label,uint16_t color,uint16_t bg){
-  char text[96];size_t n=strlen(label);if(n>=sizeof(text))n=sizeof(text)-1;
-  while(n&&((uint8_t)label[n]&0xc0)==0x80)--n;memcpy(text,label,n);text[n]=0;
-  compactFont113.setFont(u8g2_font_6x12_t_cyrillic);
-  while(n&&compactFont113.getUTF8Width(text)>maxWidth){do{--n;}while(n&&((uint8_t)text[n]&0xc0)==0x80);text[n]=0;}
-  compactFont113.setForegroundColor(color);compactFont113.setBackgroundColor(bg);compactFont113.setFontMode(1);compactFont113.drawUTF8(x,y,text);
-}
-static void compactTop113(bool force){
-  uint32_t now=millis();bool changed=updateTftBatteryLevel();static char previous[64]={};static uint16_t oldColor=0;static uint32_t last=0;
-  if(!force&&!changed&&now-last<300UL)return;last=now;
-  IPAddress sta=WiFi.localIP();bool connected=usableStaAddress(sta);IPAddress ip=connected?sta:WiFi.softAPIP();
-  char status[40]={};if(screenCfg.showIp&&(connected||wifiAPEnabled))snprintf(status,sizeof(status),"%u.%u.%u.%u",ip[0],ip[1],ip[2],ip[3]);else if(screenCfg.showWifi)snprintf(status,sizeof(status),"%s",connected?"Wi-Fi OK":wifiAPEnabled?"AP":"Wi-Fi --");
-  char bat[8]={};if(screenCfg.showBattery){if(tftBatteryValid)snprintf(bat,sizeof(bat),"%u%%",(unsigned)tftBatteryPercent);else strcpy(bat,"--%");}
-  int8_t alert=currentTopAlertState();uint16_t color=uiColor(alert==2?RED:alert==1?ORANGE:GREEN);bool blink=alert==2&&screenCfg.blinkAlarm&&((now/430UL)&1);
-  if(blink)color=uiHeader();char sig[64];snprintf(sig,sizeof(sig),"%s|%s|%d",status,bat,(int)alert);
-  if(!force&&!titleChanged&&!changed&&oldColor==color&&!strcmp(previous,sig))return;
-  strcpy(previous,sig);oldColor=color;titleChanged=false;
-  tftSmall113.fillRect(0,0,160,22,uiHeader());tftSmall113.drawFastHLine(0,21,160,uiBorder());
-  compactLabel113(3,10,screenCfg.showBattery?116:150,customTitle,uiAccent(),uiHeader());
-  compactLabel113(3,20,125,status,uiText(),uiHeader());
-  if(screenCfg.showBattery)compactLabel113(130,10,30,bat,uiColor(tftBatteryCritical?RED:tftBatteryLow?YELLOW:WHITE),uiHeader());
-  tftSmall113.fillCircle(151,17,3,color);
-}
-static void compactCard113(uint8_t index,uint8_t ch){
-  const int count=currentCount,h=86/count,y=23+index*h;const uint16_t bg=screenCfg.layout==2?uiBg():uiPanel();
-  tftSmall113.fillRoundRect(2,y,156,h-2,4,bg);tftSmall113.drawRoundRect(2,y,156,h-2,4,uiBorder());
-  uint8_t st=channelUiState(ch);bool valid=st>=1&&st<=3;bool stale=channelMonitored(ch)&&sensorLink112[ch].hasGood&&(!valid||sensorLink112[ch].stale);
-  const char* status=st==3?"АВАРИЯ":st==2?"ВНИМАНИЕ":st==1?(stale?"СТАРЫЕ":"НОРМА"):st==4?"СБОЙ ЧТЕНИЯ":st==0?"НЕТ СВЯЗИ":channelMonitored(ch)?"ОЖИДАНИЕ":"РЕЗЕРВ";
-  uint16_t color=stale&&!valid?uiColor(ORANGE):st==3?uiColor(RED):st==2?uiColor(ORANGE):valid?uiText():uiMuted();
-  char val[22];formatTftTemperature130(ch,val,sizeof(val));
-  int x=74,w=80,ty=y,th=h-2;
-  if(count==1){x=6;w=148;ty=y+17;th=h-37;compactLabel113(6,y+13,148,channelName(ch),uiText(),bg);compactLabel113(6,y+h-7,148,status,color,bg);}
-  else{compactLabel113(6,y+11,66,channelName(ch),uiText(),bg);compactLabel113(6,y+h-5,66,status,color,bg);}
-  const auto scale=currentNumberScale130;int tw=strlen(val)*6*scale.x;
-  tftSmall113.setTextSize(scale.x,scale.y);tftSmall113.setTextColor(color,bg);tftSmall113.setCursor(x+(w-tw)/2,ty+(th-8*scale.y)/2);tftSmall113.print(val);tftSmall113.setTextSize(1);
-}
 void drawMainStatus(){
   MenuRenderScope _menuPaint;
-  if(tftHardwareActive113.model==1){tftSmall113.fillRect(0,110,160,18,uiBg());tftSmall113.drawFastHLine(2,110,156,uiBorder());compactLabel113(3,123,screenCfg.showTimer?98:154,processModes[cfg.processMode],cfg.processMode?uiAccent():uiMuted(),uiBg());shownTimerSecond=0xFFFFFFFFUL;return;}
   const uint16_t bg=uiHeader(),ink=cfg.processMode?uiAccent():uiMuted();
   tft.fillRect(0,202,320,38,bg);
   tft.drawFastHLine(0,202,320,uiBorder());
@@ -1684,7 +1639,6 @@ void drawMainTimer(){
   if(seconds==shownTimerSecond)return;
   shownTimerSecond=seconds;
   char buf[20];snprintf(buf,sizeof(buf),"%02lu:%02lu:%02lu",seconds/3600UL,(seconds/60UL)%60UL,seconds%60UL);
-  if(tftHardwareActive113.model==1){tftSmall113.fillRect(105,112,55,16,uiBg());compactLabel113(106,123,54,buf,uiText(),uiBg());return;}
   const int len=(int)strlen(buf);
   // Fixed right edge, including timers longer than 99 hours.
   static int oldLen=0;
@@ -1694,11 +1648,6 @@ void drawMainTimer(){
 }
 void drawMainStatic(){
   MenuRenderScope _menuPaint;
-  if(tftHardwareActive113.model==1){
-    tftSmall113.fillScreen(uiBg());compactTop113(true);uint8_t channels[3];currentCount=getVisibleSensorChannels(channels);
-    for(uint8_t i=0;i<3;i++){currentMap[i]=i<currentCount?channels[i]:255;shownState[i]=-1;}
-    refreshTftScale130();for(uint8_t i=0;i<currentCount;i++)compactCard113(i,currentMap[i]);drawMainStatus();return;
-  }
   tft.fillRect(0,36,320,204,uiBg());
   shownWifiState=-1;drawTopStatusBar(true);
   uint8_t channels[3];currentCount=getVisibleSensorChannels(channels);
@@ -1720,14 +1669,14 @@ void updateMainDisplay(){
   for(uint8_t i=0;i<count&&!change;i++)if(currentMap[i]!=channels[i])change=true;
   if(change)drawMainStatic();
   const bool fontChanged=refreshTftScale130();
-  if(tftHardwareActive113.model==1)compactTop113(false);else drawTopStatusBar(false);
+  drawTopStatusBar(false);
   for(uint8_t i=0;i<currentCount;i++){
     uint8_t ch=currentMap[i],st=channelUiState(ch);
     float val=channelTemperature(ch);
     float *shown=ch==0?&shownTemp1:ch==1?&shownTemp2:&shownTemp3;
     bool stale=channelMonitored(ch)&&sensorLink112[ch].hasGood&&(sensorLink112[ch].stale||!channelReadOk(ch));
     if(fontChanged || shownState[i]!=st || shownStale112[i]!=stale || ((st>=1&&st<=3)&&fabs(val-*shown)>=0.1f)){
-      if(tftHardwareActive113.model==1)compactCard113(i,ch);else drawChannelValue(visibleCards[i],ch);shownState[i]=st;shownStale112[i]=stale;*shown=val;
+      drawChannelValue(visibleCards[i],ch);shownState[i]=st;shownStale112[i]=stale;*shown=val;
     }
   }
 }
@@ -1736,7 +1685,7 @@ void updateProcessTimer(){
   if(shouldRun&&!processTimerRunning){processElapsed=0;processStarted=now;processTimerRunning=true;shownTimerSecond=0xFFFFFFFFUL;addWebEvent("Начат новый запуск",0);}
   else if(!shouldRun&&processTimerRunning){processElapsed+=now-processStarted;processTimerRunning=false;shownTimerSecond=0xFFFFFFFFUL;}
 }
-// Главное меню: единый вертикальный список, управляемый энкодером.
+// Главное меню: сенсорные плитки.
 static void refreshMenuAlert(){
   if(page==PAGE_MAIN || screenBlanked)return;
   uint8_t level=0,channel=0;
@@ -1761,7 +1710,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD15","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD16","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -2706,7 +2655,7 @@ void updateLoopHealth() {
   loopLastStart=now; loopCurrentStart=now; loopCount++;
 }
 
-// Мониторинг 1S Li-ion через делитель на GPIO0, калиброванные милливольты ADC1.
+// Мониторинг 1S Li-ion через делитель на GPIO35, калиброванные милливольты ADC1.
 static const float BATTERY_DIVIDER_TOP_OHM = 100000.0f;
 static const float BATTERY_DIVIDER_BOTTOM_OHM = 27000.0f;
 static const float BATTERY_ADC_SCALE = 0.001f *
@@ -2874,7 +2823,7 @@ bool updateTftBatteryLevel() {
 }
 
 static void appendBatteryJson119(String &json,bool history) {
-  const char *state=!batterySensorOk?"Ошибка измерения GPIO0":
+  const char *state=!batterySensorOk?"Ошибка измерения GPIO35":
     batteryCritical()?"Критический заряд":
     batteryLow()?"Низкий заряд":
     batteryChargeState==1?"Рост напряжения":
@@ -3072,7 +3021,7 @@ void sampleWebTelemetry() {
     addWebEvent(msg, 0);
   }
 
-  // Архивируем смену этапов. Все времена — секунды с момента запуска ESP32-C3.
+  // Архивируем смену этапов. Все времена — секунды с момента запуска ESP32.
   if (lastEventMode == 255) {
     if (cfg.processMode != 0) {
       processArchiveActive = true;
@@ -3375,7 +3324,7 @@ String buildDiagnosticsJson() {
   j += F(",\"loopMaxMenuLogicMs\":"); j += String(loopMaxMenuLogicMs);
   j += F(",\"loopMaxDisplayMs\":"); j += String(loopMaxDisplayMs);
   j += F(",\"loopMaxOtherMs\":"); j += String(loopMaxOtherMs);
-  j += F(",\"watchdog\":\"ESP32-C3 FreeRTOS / SDK watchdog\"");
+  j += F(",\"watchdog\":\"ESP32 FreeRTOS / SDK watchdog\"");
   j += F(",\"loopSlowThresholdMs\":1500");
   j += F(",\"autoStage\":"); j += String((uint8_t)autoStage);
   j += F(",\"stageRate\":"); j += String(stageRateCMin,2);
@@ -3484,7 +3433,7 @@ static void handleBatteryPost(){
     uint16_t samples[4];for(uint8_t i=0;i<4;i++)samples[i]=readBatteryAdcAverage();
     float target=4.20f;
     if(measured&&!readFloatArg("measuredVoltage",target,2.50f,4.25f)){webServer.send(400,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Введите измеренное напряжение 2.50–4.25 В\"}");return;}
-    if(!(automatic?fullBatteryCalibration(samples,next.calibration):measuredBatteryCalibration(samples,target,next.calibration))){webServer.send(422,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Напряжение нестабильно или вне диапазона калибровки. Проверьте аккумулятор и делитель GPIO0\"}");return;}
+    if(!(automatic?fullBatteryCalibration(samples,next.calibration):measuredBatteryCalibration(samples,target,next.calibration))){webServer.send(422,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Напряжение нестабильно или вне диапазона калибровки. Проверьте аккумулятор и делитель GPIO35\"}");return;}
   }else if(webServer.arg("action")=="save"){
     if(!readFloatArg("batteryCalibration",next.calibration,0.70f,1.30f)||!readFloatArg("batteryLowVoltage",next.lowVoltage,3.00f,3.60f)||(webServer.arg("batteryChargingDetection")!="0"&&webServer.arg("batteryChargingDetection")!="1")){webServer.send(400,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Проверьте параметры батареи\"}");return;}
     next.chargingDetection=webServer.arg("batteryChargingDetection")=="1";
@@ -3853,7 +3802,7 @@ static uint32_t uiPump282(){
 
 
 static const char DISTILLER_PRO_MANIFEST[] PROGMEM = R"json(
-{"name":"DISTILLER PRO","short_name":"DISTILLER","start_url":"/","display":"standalone","background_color":"#101a22","theme_color":"#101a22","description":"Локальный мониторинг температур ESP32-C3"}
+{"name":"DISTILLER PRO","short_name":"DISTILLER","start_url":"/","display":"standalone","background_color":"#101a22","theme_color":"#101a22","description":"Локальный мониторинг температур ESP32"}
 )json";
 // Переход с PWA на обычную веб-панель: выключаем старый Service Worker,
 // удаляем ранее закешированные страницы. Новые клиенты SW не устанавливают.
@@ -3927,7 +3876,7 @@ static void startRecoveryServer(uint32_t stage){
   const char* headers[]={"X-OTA-Request","X-OTA-Size","X-OTA-Older","Origin","Sec-Fetch-Site"};
   webServer.collectHeaders(headers,sizeof(headers)/sizeof(headers[0]));
   webServer.on("/",HTTP_GET,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/");
-    String html=F(R"REC(<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DISTILLER PRO Recovery</title><style>body{background:#101820;color:#eee;font:16px system-ui;margin:24px;max-width:560px}button,input{font:inherit;margin:10px 0;max-width:100%}button{padding:12px;background:#17685e;color:white;border:0;border-radius:8px}pre{white-space:pre-wrap}progress{width:100%}</style><h2>DISTILLER PRO · Восстановление</h2><p>Обычный запуск не завершён. Датчики и управление процессом не работают. Отключите нагрев, подключите стабильное USB-питание. Для начала установки удерживайте кнопку энкодера до появления прогресса.</p><p id="status"></p><input id="file" type="file" accept=".bin"><br><button id="upload">Установить прошивку</button><progress id="progress" max="100" value="0"></progress><pre id="msg"></pre><button id="retry">Повторить обычный запуск</button><script>const $=id=>document.getElementById(id);fetch('/health').then(r=>r.text()).then(t=>$('status').textContent=t);$('upload').onclick=()=>{const f=$('file').files[0];if(!f||!confirm('Оборудование отключено? Удерживайте кнопку энкодера и начните установку.'))return;const x=new XMLHttpRequest();x.open('POST','/api/ota');x.setRequestHeader('X-OTA-Request','1');x.setRequestHeader('X-OTA-Size',String(f.size));x.setRequestHeader('X-OTA-Older','1');x.upload.onprogress=e=>{if(e.lengthComputable)$('progress').value=100*e.loaded/e.total};x.onload=()=>{$('msg').textContent=x.responseText;$('upload').disabled=false};x.onerror=()=>{$('msg').textContent='Ошибка связи';$('upload').disabled=false};const d=new FormData();d.append('firmware',f);$('upload').disabled=true;x.send(d)};$('retry').onclick=async()=>{if(confirm('Повторить обычный запуск?')){await fetch('/recovery/retry',{method:'POST',headers:{'X-OTA-Request':'1'}});$('msg').textContent='Перезапуск'}};</script></html>)REC");
+    String html=F(R"REC(<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DISTILLER PRO Recovery</title><style>body{background:#101820;color:#eee;font:16px system-ui;margin:24px;max-width:560px}button,input{font:inherit;margin:10px 0;max-width:100%}button{padding:12px;background:#17685e;color:white;border:0;border-radius:8px}pre{white-space:pre-wrap}progress{width:100%}</style><h2>DISTILLER PRO · Восстановление</h2><p>Обычный запуск не завершён. Датчики и управление процессом не работают. Отключите нагрев, подключите стабильное USB-питание. Выберите файл приложения для CYD и дождитесь окончания записи.</p><p id="status"></p><input id="file" type="file" accept=".bin"><br><button id="upload">Установить прошивку</button><progress id="progress" max="100" value="0"></progress><pre id="msg"></pre><button id="retry">Повторить обычный запуск</button><script>const $=id=>document.getElementById(id);fetch('/health').then(r=>r.text()).then(t=>$('status').textContent=t);$('upload').onclick=()=>{const f=$('file').files[0];if(!f||!confirm('Оборудование отключено? Начать установку?'))return;const x=new XMLHttpRequest();x.open('POST','/api/ota');x.setRequestHeader('X-OTA-Request','1');x.setRequestHeader('X-OTA-Size',String(f.size));x.setRequestHeader('X-OTA-Older','1');x.upload.onprogress=e=>{if(e.lengthComputable)$('progress').value=100*e.loaded/e.total};x.onload=()=>{$('msg').textContent=x.responseText;$('upload').disabled=false};x.onerror=()=>{$('msg').textContent='Ошибка связи';$('upload').disabled=false};const d=new FormData();d.append('firmware',f);$('upload').disabled=true;x.send(d)};$('retry').onclick=async()=>{if(confirm('Повторить обычный запуск?')){await fetch('/recovery/retry',{method:'POST',headers:{'X-OTA-Request':'1'}});$('msg').textContent='Перезапуск'}};</script></html>)REC");
     webServer.send(200,"text/html; charset=utf-8",html);
   });
   webServer.on("/health",HTTP_GET,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/health");
@@ -4053,7 +4002,7 @@ void startAccessPoint() {
       if(onlineOtaBusy||otaStarted||otaSeen||otaRebootAt||cfg.processMode!=0){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"Остановите процесс или OTA\"}");return;}
       TftHardware113 next;const char* keys[]={"model","tab","rotation","invert"};uint8_t* fields[]={&next.model,&next.tab,&next.rotation,&next.invert};
       for(unsigned i=0;i<4;i++){String v=webServer.arg(keys[i]);if(v.length()!=1||v[0]<'0'||v[0]>'9'){webServer.send(400,"application/json","{\"ok\":false}");return;}*fields[i]=v[0]-'0';}
-      if(!tftHardwareValid113(next)){webServer.send(400,"application/json","{\"ok\":false}");return;}
+      if(next.model||next.tab||next.invert||!tftHardwareValid113(next)){webServer.send(400,"application/json","{\"ok\":false}");return;}
       if(!tftHardwareSave113(next)){webServer.send(500,"application/json","{\"ok\":false,\"error\":\"Ошибка NVS\"}");return;}
       webServer.send(200,"application/json","{\"ok\":true}");
     });
@@ -4371,21 +4320,11 @@ void setup() {
   analogReadResolution(12);
   analogSetPinAttenuation(BATTERY_ADC_PIN, ADC_11db);
   bootStage(6,"TFT init");
-  tftHardwareLoad113(); tftHardwareActive113.model=0; tftHardwareActive113.invert=0;
-  if(tftHardwareActive113.model==1){
-    const uint8_t tabs[]={INITR_BLACKTAB,INITR_REDTAB,INITR_GREENTAB};
-    tftSmall113.initR(tabs[tftHardwareActive113.tab]);
-    tftSmall113.setRotation(tftHardwareActive113.rotation);
-    tftSmall113.invertDisplay(tftHardwareActive113.invert!=0);
-    activeTft113=&tftCompact113;
-    tftSmall113.setTextWrap(false);compactFont113.begin(tftSmall113);compactFont113.setFontDirection(0);
-  }else{
-    tftWide113.init(240,320,SPI_MODE3);
-    tftWide113.setRotation(tftHardwareActive113.rotation);
-    tftWide113.invertDisplay(tftHardwareActive113.invert!=0);
-    tftWide113.fillScreen(0);
-    activeTft113=&tftWide113;
-  }
+  tftHardwareLoad113();
+  tftWide113.init(240,320,SPI_MODE3);
+  tftWide113.setRotation(tftHardwareActive113.rotation);
+  tftWide113.invertDisplay(false);
+  tftWide113.fillScreen(0);
   tft.setTextWrap(false);
   tft.setTextSize(1);
   u8g2.begin(tft);

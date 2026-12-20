@@ -12,6 +12,11 @@ struct CydSignals {
   uint8_t idleMode=1;
   static constexpr int SILENCE=900, SLEEP_DAC=2, NEUTRAL=52;
   TaskHandle_t player=nullptr;
+  // Low four bits extend melody indexes. Remaining fields define repeats and RGB.
+  uint32_t options=2U<<7, editOptions=0, testOptions=0;
+  uint8_t testPalette=0, plays=0;
+  bool upper=false;
+  struct Stored {uint64_t base; uint32_t extra, marker;};
   uint32_t lastAlert=0;
   bool alertPlaying=false;
   int edit=-1;
@@ -53,6 +58,13 @@ struct CydSignals {
       }
       uint64_t saved=p.getULong64("signals12",config());
       if(validConfig(saved))apply(saved);
+      Stored v{};
+      if(p.getBytesLength("signals16")==sizeof(v) &&
+         p.getBytes("signals16",&v,sizeof(v))==sizeof(v) &&
+         v.marker==0x43594416 && validConfig(v.base) && validOptions(v.extra)){
+        apply(v.base);
+        options=v.extra;
+      }
       p.end();
     }
     startAudio();
@@ -76,15 +88,21 @@ struct CydSignals {
     for(int i=0;i<4;i++)value|=uint64_t(sounds[i])<<(10+10*i);
     return value;
   }
-  bool store(uint64_t next){
-    if(next==config())return true;
+  static bool validOptions(uint32_t x){
+    return (x>>29)==0 && ((x>>16)&7)<7 && ((x>>19)&7)<7 && ((x>>22)&7)<7;
+  }
+  bool store(uint64_t next){return store(next,options);}
+  bool store(uint64_t next,uint32_t extra){
+    if(next==config() && extra==options)return true;
     Preferences prefs;
     if(!prefs.begin("cyd-alert",false))return false;
-    bool ok=prefs.putULong64("signals12",next)==sizeof(next);
+    Stored v{next,extra,0x43594416};
+    bool ok=prefs.putBytes("signals16",&v,sizeof(v))==sizeof(v);
     prefs.end();
     if(ok){
       bool changed=idleMode!=(next>>50);
       apply(next);
+      options=extra;
       if(changed && !currentTopAlertState())play(-1);
     }
     return ok;
@@ -125,7 +143,9 @@ struct CydSignals {
     return false;
   }
   void play(int choice){
-    if(player)xTaskNotify(player,4096|(idleMode<<10)|(choice<8?0:choice+1),eSetValueWithOverwrite);
+    int bank=choice>=1024?8192:0;
+    if(bank)choice-=1024;
+    if(player)xTaskNotify(player,bank|4096|(idleMode<<10)|(choice<8?0:choice+1),eSetValueWithOverwrite);
   }
   bool writeBlock(uint8_t *block){
     size_t written=0;
@@ -186,6 +206,7 @@ struct CydSignals {
         }
       }
       mode=(cmd>>10)&3;
+      int bank=(cmd&8192)?8:0;
       int choice=int(cmd&1023)-1;
       cmd=0;
       if(!self.audio){
@@ -209,7 +230,7 @@ struct CydSignals {
         self.ramp(block,bias,idle);
         continue;
       }
-      const auto &p=phrases[choice&7];
+      const auto &p=phrases[bank+(choice&7)];
       Shaper filter;
       int last=bias;
       bool ok=self.ramp(block,idle,bias);
@@ -249,8 +270,46 @@ struct CydSignals {
   static uint8_t flashColor(uint8_t color){
     return color==1?5:color==2?7:6;
   }
+  static int chosen(int i,uint16_t sound,uint32_t extra){
+    return sound+(((extra>>i)&1)*1024);
+  }
+  static uint8_t colorCode(int i){
+    static const uint8_t colors[]={2,4,6,5,7,3,1};
+    return colors[i%7];
+  }
+  // 0 waiting, 1 normal, 2 warning, 3 alarm, 4 touch, 5 save.
+  static uint8_t lamp(int event,uint32_t ms,uint32_t x,uint8_t pal){
+    int mode=(x>>(event<2?10:event==2?12:event==3?14:event==4?25:27))&3;
+    if(event<2){
+      int shift=event?16:19;
+      int index=(x>>shift)&7;
+      int color=colorCode(event?index:(index==0?1:index==1?0:index));
+      if(mode==0)return color;
+      if(mode==1)return ms%3000<130?color:0;
+      if(mode==2)return ms%2200<100 || (ms%2200>=230 && ms%2200<330)?color:0;
+      return ms%1800<900?color:0;
+    }
+    if(event<4){
+      int color=event==3?1:3;
+      int time=ms%(event==3?1000:2000);
+      if(mode==0)return (event==3?time%500<250:time<550)?color:0;
+      if(mode==1)return color;
+      if(mode==2)return time<125 || (time>=250 && time<375)?color:0;
+      return time<160?color:0;
+    }
+    int color=event==4?flashColor(pal):colorCode((x>>22)&7);
+    if(mode==0)return event==4?(ms<85?color:0):(ms<100 || (ms>=170 && ms<270)?color:0);
+    if(mode==1)return ms<310?color:0;
+    if(mode==2)return ms<450 && ms%150<75?color:0;
+    return ms<450?(ms<150?6:ms<300?5:7):0;
+  }
+  static bool due(int mode,int times,uint32_t elapsed){
+    if(mode==0)return false;
+    if(mode==1 || mode==2)return times<=mode && elapsed>=5000;
+    return elapsed>=(mode==3?3000:mode==4?15000:mode==5?30000:mode==6?60000:300000);
+  }
   void sendState(){
-    String state=String("{\"config\":")+String(config())+",\"audio\":"+(player?"true":"false")+"}";
+    String state=String("{\"config\":")+String(config())+",\"options\":"+String(options)+",\"audio\":"+(player?"true":"false")+"}";
     webServer.sendHeader("Cache-Control","no-store");
     webServer.send(200,"application/json",state);
   }
@@ -269,12 +328,17 @@ struct CydSignals {
         webServer.send(400,"text/plain; charset=utf-8","Проверьте параметры");
         return;
       }
+      String raw=webServer.arg("options");
+      uint32_t extra=strtoul(raw.c_str(),nullptr,10);
+      if(raw!=String(extra)||!validOptions(extra)){
+        webServer.send(400,"text/plain; charset=utf-8","Обновите страницу и проверьте параметры");return;
+      }
       if(action=="save"){
-        if(webServer.arg("base")!=String(config())){
+        if(webServer.arg("base")!=String(config()) || webServer.arg("before")!=String(options)){
           webServer.send(409,"text/plain; charset=utf-8","Настройки изменились. Нажмите «Обновить».");
           return;
         }
-        if(!store(next)){
+        if(!store(next,extra)){
           webServer.send(500,"text/plain; charset=utf-8","Ошибка записи настроек");
           return;
         }
@@ -285,14 +349,19 @@ struct CydSignals {
           return;
         }
         String index=webServer.arg("event");
-        if(action!="light" && (index.length()!=1 || index[0]<'0' || index[0]>'3')){
+        if(index.length()!=1 || index[0]<'0' || index[0]>(action=="light"?'5':'3')){
           webServer.send(400,"text/plain; charset=utf-8","Выберите событие");
           return;
         }
-        if(action=="light")preview=(next>>8)&3;
+        if(action=="light"){
+          preview=index[0]-'0';
+          testOptions=extra;
+          testPalette=(next>>8)&3;
+        }
         else{
           preview=soundAt(next,index[0]-'0');
           if(action=="silence")preview=SILENCE+(preview>>3);
+          else preview=chosen(index[0]-'0',preview,extra);
         }
         pending=action=="light"?TEST_RGB:TEST_SOUND;
       }else{
@@ -311,25 +380,28 @@ struct CydSignals {
     if(changed){epoch=now;previous=level;}
     if(pending!=NONE){effect=pending;stamp=now;pending=NONE;}
     uint32_t age=now-stamp,t=now-epoch;
-    if(age>=1500||level==2)effect=NONE;
+    if(age>=3200||level!=0)effect=NONE;
     bool valid=false;
     for(int i=0;i<3;i++)if(channelUiState(i)==1)valid=true;
-    uint8_t light=level==2?(t%500<250?1:0):level==1?(t%2000<550?3:0):
-      (flags&EVENTS)?0:valid?2:4;
-    if(!(flags&STATUS))light=0;
-    if(!level && effect==TEST_RGB)light=preview==3?(1U<<(age/500)):flashColor(preview);
-    if(!level && effect==PRESS && (flags&FLASH) && age<85)light=flashColor(palette);
-    if(!level && effect==ACCEPT && (flags&SUCCESS) && age<270)light=(age<100||age>=170)?2:0;
+    uint8_t light=0;
+    if((flags&STATUS) && (level || !(flags&EVENTS)))
+      light=lamp(level?level+1:valid?1:0,t,options,palette);
+    if(effect==TEST_RGB)light=preview==6?(age<1500?1U<<(age/500):0):lamp(preview,age, testOptions,testPalette);
+    if(effect==PRESS && (flags&FLASH) && age<(((options>>25)&3)?450:85))light=lamp(4,age,options,palette);
+    if(effect==ACCEPT && (flags&SUCCESS) && age<(((options>>27)&3)?450:270))light=lamp(5,age,options,palette);
     rgb(light);
     bool enabled=level==2?(flags&ALARM):level==1&&(flags&WARN);
     if(enabled){
-      if(changed || !alertPlaying || now-lastAlert>=(level==2?3000U:30000U)){
-        play(sounds[level+1]);
+      int mode=(options>>(level==2?7:4))&7;
+      if(changed || !alertPlaying || due(mode,plays,now-lastAlert)){
+        if(changed || !alertPlaying)plays=0;
+        play(chosen(level+1,sounds[level+1],options));
         lastAlert=now;
+        if(plays<255)plays++;
       }
     }else if(!level && requested && effect==TEST_SOUND)play(preview);
-    else if(level!=2 && requested && effect==PRESS && (flags&CLICK))play(sounds[0]);
-    else if(level!=2 && requested && effect==ACCEPT && (flags&SAVED))play(sounds[1]);
+    else if(level!=2 && requested && effect==PRESS && (flags&CLICK))play(chosen(0,sounds[0],options));
+    else if(level!=2 && requested && effect==ACCEPT && (flags&SAVED))play(chosen(1,sounds[1],options));
     else if(changed || alertPlaying)play(-1);
     alertPlaying=enabled;
   }
@@ -377,7 +449,7 @@ struct CydSignals {
     drawScreenHeader(titles[edit]);
     tft.fillRoundRect(8,45,304,42,6,uiPanel());
     uiLabel(20,72,25,"<",uiAccent(),uiPanel());
-    uiLabel(80,72,178,phrases[draft&7].name,uiText(),uiPanel());
+    uiLabel(80,72,178,phrases[(upper?8:0)+(draft&7)].name,uiText(),uiPanel());
     uiLabel(284,72,22,">",uiAccent(),uiPanel());
     drawVolume();
     for(int k=0;k<2;k++){
@@ -389,21 +461,23 @@ struct CydSignals {
     if(y<37){edit=-1;draw();return;}
     if(x<8||x>=312)return;
     if(y>=45&&y<87){
-      draft=(draft&~7)|((draft+(x<160?7:1))&7);
+      int melody=((upper?8:0)+(draft&7)+(x<160?15:1))&15;
+      upper=melody>=8;
+      draft=(draft&~7)|(melody&7);
     }else if(y>=119&&y<155){
       slide(60+2*((draft>>3)+(x<48?-1:1)));return;
     }else if(y>=176&&y<226){
       if(x<160){
         if(currentTopAlertState()){uiLabel(10,171,300,"Тест заблокирован",uiText(),uiBg());return;}
         if(draft<8){uiLabel(10,171,300,"Громкость 0%",uiText(),uiBg());return;}
-        preview=draft;pending=TEST_SOUND;
+        preview=draft+(upper?1024:0);pending=TEST_SOUND;
         return;
       }
-      if(editBase!=config()){
+      if(editBase!=config() || editOptions!=options){
         edit=-1;draw();drawScreenFooter("Изменено. Откройте снова");return;
       }
       const unsigned shift=10+10*edit;
-      if(!store((config()&~(1023ULL<<shift))|(uint64_t(draft)<<shift))){
+      if(!store((config()&~(1023ULL<<shift))|(uint64_t(draft)<<shift),(options&~(1U<<edit))|(uint32_t(upper)<<edit))){
         uiLabel(10,171,300,"Ошибка записи",uiText(),uiBg());return;
       }
       edit=-1;draw();return;
@@ -434,13 +508,13 @@ struct CydSignals {
     if(y>=39&&y<72){ledTab=x>=160;draw();return;}
     if(y>=206){
       if(currentTopAlertState()!=0){drawScreenFooter("Тревога. Тест заблокирован");return;}
-      preview=ledTab?3:sounds[1];
+      preview=ledTab?6:chosen(1,sounds[1],options);
       pending=ledTab?TEST_RGB:TEST_SOUND;testButton();return;
     }
     if(y<76||y>=204||(!ledTab&&!player))return;
     int i=(y-76)/32;
     if(!ledTab && x<250){
-      edit=i;draft=sounds[i];editBase=config();drawEditor();return;
+      edit=i;editOptions=options;upper=(options>>i)&1;draft=sounds[i];editBase=config();drawEditor();return;
     }
     if(store(config()^bitFor(i))){row(i);testButton();return;}
     drawScreenFooter("Ошибка записи");

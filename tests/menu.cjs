@@ -18,7 +18,7 @@ console.log(count,'grid positions OK');
 const sig=fs.readFileSync(path+'CydSignals.h','utf8');
 const {samples,names}=require('../tools/sounds.cjs');
 const header=fs.readFileSync(path+'CydPcm.h','utf8');
-assert.equal(samples.length,8);
+assert.equal(samples.length,16);
 const levels=sig.split('percent[]={')[1].split('}')[0].split(',').map(Number);
 assert.deepEqual(levels,[22,39,63,100]);
 assert(sig.includes('choice<8?0:choice+1'));
@@ -47,27 +47,69 @@ samples.forEach((wave,i)=>{
  assert(Math.max(...wave.map(Math.abs))===32256);
 });
 require('./audio.cjs');
-const colors=sig.split('static uint8_t flashColor(uint8_t color){')[1].split('}')[0];
-const pattern=sig.slice(sig.indexOf('    if(age>=1500'),sig.indexOf('    alertPlaying=enabled'))
-  .replace(/bool valid=false;[^]*?valid=true;/,'')
-  .replace(/uint(8|16)_t/g,'let')
-  .replace('1U<<(age/500)','1<<Math.floor(age/500)')
-  .replace('rgb(light);','').replace('bool enabled','let enabled').replaceAll('U:',':').replaceAll('U)',' )');
-const simulate=new Function('flags','level','age','effect','t','palette','preview','alertPlaying',
- 'function flashColor(color){'+colors+'}'+
+const helpers=sig.slice(sig.indexOf('  static uint8_t flashColor'),sig.indexOf('  void sendState'))
+ .replace(/static const uint8_t colors\[\]=\{([^}]+)\}/,'const colors=[$1]')
+ .replace(/static (?:uint8_t|int|bool) /g,'function ')
+ .replace(/(?:uint8_t|uint16_t|uint32_t) /g,'')
+ .replace(/int (\w+)=/g,'let $1=').replaceAll('int ','');
+const pattern=sig.slice(sig.indexOf('    if(age>=3200'),sig.indexOf('    alertPlaying=enabled'))
+ .replace(/bool valid=false;[^]*?valid=true;/,'').replace(/uint8_t|bool|int /g,'let ')
+ .replace('1U<<(age/500)','1<<Math.floor(age/500)').replace('rgb(light);','');
+const simulate=new Function('flags','level','age','effect','t','palette','preview','alertPlaying','options=0','plays=1',
+ helpers+
  'const NONE=0,PRESS=1,ACCEPT=2,TEST_SOUND=3,TEST_RGB=4,STATUS=1,ALARM=2,CLICK=4,SAVED=8,WARN=16,FLASH=32,SUCCESS=64,EVENTS=128;'+
- 'let valid=true,requested=true,changed=false,now=t,lastAlert=0,sounds=[0,1,2,3],cmd=null,play=x=>cmd=x;'+
+ 'let valid=true,requested=true,changed=false,now=t,lastAlert=0,sounds=[0,1,2,3],cmd=null,play=x=>cmd=x,testOptions=options,testPalette=palette;'+
  pattern+';return [light,cmd]');
 for(let flags=0;flags<256;flags++)for(let e=0;e<5;e++)for(let t of [0,249,250,499,500,2999,3000]){
  assert.deepEqual(simulate(flags,2,0,e,t,0,0,false),[(flags&1)&&t%500<250?1:0,(flags&2)?3:null]);
 }
-for(const [level,period] of [[1,30000],[2,3000]]){
- assert.equal(simulate(255,level,0,1,period-1,0,0,true)[1],null);
- assert.equal(simulate(255,level,0,3,period,0,0,true)[1],level+1);
+for(const level of [1,2])for(const [mode,period] of [0,5000,5000,3000,15000,30000,60000,300000].entries()){
+ const opt=mode<<(level===2?7:4);
+ const run=(ms,count)=>simulate(255,level,0,3,ms,0,0,true,opt,count)[1];
+ assert.equal(run(period-1,1),null);
+ assert.equal(run(period,1),mode?level+1:null);
+ assert.equal(run(300000,3),mode<3?null:level+1);
+ assert.equal(run(5000,2),mode===2||mode===3?level+1:null);
 }
-for(let i=0;i<32;i++)assert.equal(simulate(0,0,0,3,0,0,i,false)[1],i);
+for(let e=0;e<6;e++)for(let m=0;m<4;m++){
+ const opt=m<<[10,10,12,14,25,27][e];
+ const start=simulate(0,0,0,4,0,0,e,false,opt)[0];
+ assert(start>=1&&start<=7);
+ if(e===2||e===3)assert.equal(start,e===2?3:1);
+}
+assert.equal(simulate(255,2,0,4,0,0,0,false,8)[1],1027);
 for(let i=0;i<3;i++)assert.equal(simulate(255,0,20,1,0,i,0,false)[0],[6,5,7][i]);
-console.log('Eight PCM sounds, 100 levels plus mute, RGB and alarm priority OK');
+// Drive the scheduler through changing alert levels, including millis() rollover.
+const step=new Function('state','level','now','options',
+ helpers+
+ 'const NONE=0,PRESS=1,ACCEPT=2,TEST_SOUND=3,TEST_RGB=4,STATUS=1,ALARM=2,CLICK=4,SAVED=8,WARN=16,FLASH=32,SUCCESS=64,EVENTS=128;'+
+ 'const flags=255,valid=true,requested=false,changed=state.level!==level,t=now,age=0,preview=0,palette=0;'+
+ 'let effect=0,cmd=null,play=x=>cmd=x,sounds=[8,9,10,11],{plays,lastAlert,alertPlaying}=state;'+
+ pattern.replace('now-lastAlert','((now-lastAlert)>>>0)')+
+ 'Object.assign(state,{plays,lastAlert,alertPlaying:enabled,level});return cmd;');
+for(const start of [0,0xfffff000]){
+ const state={level:0,plays:0,lastAlert:0,alertPlaying:false};
+ const log=[];
+ for(let ms=0;ms<=34000;ms+=100){
+  const level=ms<1000?1:ms<13000?2:ms<16000?0:ms<17000?2:ms<20000?0:2;
+  const cmd=step(state,level,(start+ms)>>>0,2<<7);
+  if(cmd!==null)log.push([ms,cmd]);
+ }
+ assert.deepEqual(log,[[0,10],[1000,11],[6000,11],[11000,11],[13000,-1],[16000,11],[17000,-1],[20000,11],[25000,11],[30000,11]]);
+}
+for(let mode=0;mode<3;mode++)for(let melody=0;melody<16;melody++)for(let volume=0;volume<=100;volume++){
+ const encoded=(melody&7)+(volume<<3)+(melody>=8?1024:0);
+ const bank=encoded>=1024?8192:0,choice=encoded&1023;
+ const cmd=bank|4096|(mode<<10)|(choice<8?0:choice+1);
+ const received=(cmd&1023)-1;
+ assert.equal((cmd>>10)&3,mode);
+ if(!volume)assert.equal(received,-1);
+ else{
+  assert.equal((cmd&8192?8:0)+(received&7),melody);
+  assert.equal(received>>3,volume);
+ }
+}
+console.log('16 sounds, 8 schedules per alert, RGB previews and alarm priority OK');
 const displayHit = new Function('x','y','top','step','height','count',
   'let hit=-1;' +
   code.split('  auto rows=')[1].split('  switch(page)')[0]

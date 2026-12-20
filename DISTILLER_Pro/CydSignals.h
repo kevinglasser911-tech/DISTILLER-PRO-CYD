@@ -9,8 +9,8 @@ struct CydSignals {
   uint16_t preview=0;
   // Each event uses 3 bits for the melody and 7 bits for volume (0..100).
   uint16_t sounds[4]={176,177,178,179};
-  bool lowIdle=false;
-  static constexpr int SILENCE=900, LOW_IDLE=1024, NEUTRAL=52;
+  uint8_t idleMode=1;
+  static constexpr int SILENCE=900, SLEEP_DAC=2, NEUTRAL=52;
   TaskHandle_t player=nullptr;
   uint32_t lastAlert=0;
   bool alertPlaying=false;
@@ -61,18 +61,18 @@ struct CydSignals {
     return (value>>(10+10*i))&1023;
   }
   static bool validConfig(uint64_t v){
-    if(v>>51 || ((v>>8)&3)>2)return false;
+    if((v>>50)>2 || ((v>>8)&3)>2)return false;
     for(int i=0;i<4;i++)if(soundAt(v,i)>807)return false;
     return true;
   }
   void apply(uint64_t value){
-    lowIdle=(value>>50)&1;
+    idleMode=value>>50;
     flags=uint8_t(value);
     palette=(value>>8)&3;
     for(int i=0;i<4;i++)sounds[i]=soundAt(value,i);
   }
   uint64_t config() const {
-    uint64_t value=(uint64_t(lowIdle)<<50) | flags | (uint32_t(palette)<<8);
+    uint64_t value=(uint64_t(idleMode)<<50) | flags | (uint32_t(palette)<<8);
     for(int i=0;i<4;i++)value|=uint64_t(sounds[i])<<(10+10*i);
     return value;
   }
@@ -83,7 +83,7 @@ struct CydSignals {
     bool ok=prefs.putULong64("signals12",next)==sizeof(next);
     prefs.end();
     if(ok){
-      bool changed=lowIdle!=bool(next>>50);
+      bool changed=idleMode!=(next>>50);
       apply(next);
       if(changed && !currentTopAlertState())play(-1);
     }
@@ -96,11 +96,15 @@ struct CydSignals {
   }
   void startAudio(){
     quiet();
-    if(!openDac())return;
+    if(idleMode!=SLEEP_DAC && !openDac())return;
     if(xTaskCreate(worker,"cydAudio",4608,this,3,&player)==pdPASS){
       play(-1);
       return;
     }
+    closeDac();
+  }
+  void closeDac(){
+    if(!audio)return;
     dac_continuous_disable(audio);
     dac_continuous_del_channels(audio);
     audio=nullptr;
@@ -121,7 +125,7 @@ struct CydSignals {
     return false;
   }
   void play(int choice){
-    if(player)xTaskNotify(player,2048|(lowIdle?LOW_IDLE:0)|(choice<8?0:choice+1),eSetValueWithOverwrite);
+    if(player)xTaskNotify(player,4096|(idleMode<<10)|(choice<8?0:choice+1),eSetValueWithOverwrite);
   }
   bool writeBlock(uint8_t *block){
     size_t written=0;
@@ -156,34 +160,56 @@ struct CydSignals {
     }
     return true;
   }
+  static int baseCode(int gain){
+    // Leave headroom for interpolation and noise shaping below the peak.
+    // Use a lower DC offset for smaller signals.
+    if(gain<=550)return 4;
+    if(gain<=1450)return 9;
+    if(gain<=3000)return 17;
+    if(gain<=6500)return 32;
+    return NEUTRAL;
+  }
   static void worker(void *arg){
     auto &self=*static_cast<CydSignals*>(arg);
     uint8_t block[1024];
-    int idle=0;
+    int idle=0,mode=0;
     uint32_t cmd=0;
     for(;;){
-      if(!cmd)xTaskNotifyWait(0,UINT32_MAX,&cmd,portMAX_DELAY);
-      bool low=cmd&LOW_IDLE;
+      // Wait well beyond the DMA queue (24 ms) before handing GPIO26
+      // back to the digital driver. Reuse the DAC for closely spaced taps.
+      if(!cmd){
+        TickType_t wait=(mode==SLEEP_DAC && self.audio)?pdMS_TO_TICKS(1500):portMAX_DELAY;
+        if(xTaskNotifyWait(0,UINT32_MAX,&cmd,wait)!=pdTRUE){
+          self.closeDac();
+          idle=0;
+          continue;
+        }
+      }
+      mode=(cmd>>10)&3;
       int choice=int(cmd&1023)-1;
       cmd=0;
-      const int target=low?0:NEUTRAL*65536;
+      if(!self.audio){
+        if(choice<0 && mode==SLEEP_DAC)continue;
+        if(!self.openDac())continue;
+      }
+      const int target=mode?0:NEUTRAL*65536;
       if(idle!=target && self.ramp(block,idle,target))idle=target;
       if(choice<0)continue;
-      if(choice==SILENCE){
-        // Identical DMA path for two seconds, without any PCM modulation.
-        bool ready=self.ramp(block,idle,NEUTRAL*65536);
-        memset(block,NEUTRAL,sizeof(block));
+      const bool testing=choice>=SILENCE;
+      int percent=testing?choice-SILENCE:choice>>3;
+      const int gain=percent*percent+25-(percent+3)/4;
+      const int code=percent==0?(idle>>16):mode?baseCode(gain):NEUTRAL;
+      const int bias=code*65536;
+      if(testing){
+        bool ready=self.ramp(block,idle,bias);
+        memset(block,code,sizeof(block));
         for(int i=0;ready && i<689;i++){
           if(!self.writeBlock(block)||xTaskNotifyWait(0,UINT32_MAX,&cmd,0)==pdTRUE)break;
         }
-        self.ramp(block,NEUTRAL*65536,idle);
+        self.ramp(block,bias,idle);
         continue;
       }
       const auto &p=phrases[choice&7];
-      int percent=choice>>3;
-      const int gain=percent*percent+25-(percent+3)/4;
-      // Keep quiet sounds away from large binary transitions in the DAC.
-      const int bias=NEUTRAL*65536;
       Shaper filter;
       int last=bias;
       bool ok=self.ramp(block,idle,bias);
@@ -259,11 +285,15 @@ struct CydSignals {
           return;
         }
         String index=webServer.arg("event");
-        if(action=="sound" && (index.length()!=1 || index[0]<'0' || index[0]>'3')){
+        if(action!="light" && (index.length()!=1 || index[0]<'0' || index[0]>'3')){
           webServer.send(400,"text/plain; charset=utf-8","Выберите событие");
           return;
         }
-        preview=action=="silence"?SILENCE:action=="sound"?soundAt(next,index[0]-'0'):((next>>8)&3);
+        if(action=="light")preview=(next>>8)&3;
+        else{
+          preview=soundAt(next,index[0]-'0');
+          if(action=="silence")preview=SILENCE+(preview>>3);
+        }
         pending=action=="light"?TEST_RGB:TEST_SOUND;
       }else{
         webServer.send(400,"text/plain; charset=utf-8","Неизвестная команда");

@@ -25,9 +25,10 @@ function meter(width){
   mean(){return energy/count;}
  };
 }
-function measure(wave,pct,compare){
+const baseCode=new Function('gain','const NEUTRAL=52;'+source.split('static int baseCode(int gain){')[1].split('}')[0]);
+function measure(wave,pct,compare,reduced){
  const gain=pct*pct+25-Math.floor((pct+3)/4);
- const bias=52*65536;
+ const bias=(reduced?baseCode(gain):52)*65536;
  const point=i=>{
   const v=Math.trunc((wave[i]||0)*gain/125);
   return i>=64?v:Math.floor(v*i*i*(192-2*i)/2**18);
@@ -42,7 +43,7 @@ function measure(wave,pct,compare){
    for(let t=1;t<=8;t++){
     const x=last+(((next-last)*t)>>3),q=sample(x);
     assert(q>=0&&q<128);
-    if(!i&&k===1&&t===1)assert.equal(q,52);
+    if(!i&&k===1&&t===1)assert.equal(q,bias/65536);
     sum+=(q-bias/65536)*(x-bias);
     if(compare)modern.add(q-x/65536);
    }
@@ -68,7 +69,7 @@ function measure(wave,pct,compare){
 let worst=0,tail=0;
 for(let pct=1;pct<=100;pct++){
  const gain=pct*pct+25-Math.floor((pct+3)/4);
- const bias=52;
+ const bias=baseCode(gain);
  const filter=shaper(),m=meter(32),old=meter(8);
  for(let n=1;n<=8192;n++){
   const curve=Math.floor(n*n*(24576-2*n)/2**23);
@@ -83,11 +84,11 @@ for(let pct=1;pct<=100;pct++){
  }
  tail=Math.max(tail,m.mean()/old.mean());
 }
-for(const wave of samples){
+for(const reduced of [true,false])for(const wave of samples){
  let last=0;
  for(let pct=1;pct<=100;pct++){
   const compare=[1,5,10,22,39,63,100].includes(pct);
-  const {sum,ratio}=measure(wave,pct,compare);
+  const {sum,ratio}=measure(wave,pct,compare,reduced);
   assert(sum>last);
   last=sum;
   if(compare)worst=Math.max(worst,ratio);

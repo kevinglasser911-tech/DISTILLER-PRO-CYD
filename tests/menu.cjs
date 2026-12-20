@@ -23,14 +23,16 @@ const levels=sig.split('percent[]={')[1].split('}')[0].split(',').map(Number);
 assert.deepEqual(levels,[22,39,63,100]);
 assert(sig.includes('choice<8?0:choice+1'));
 const worker=sig.split('static void worker(void *arg)')[1].split('static uint8_t flashColor')[0];
-assert(!/openDac|quiet\(|dac_continuous_disable|dac_continuous_del_channels/.test(worker));
-assert(worker.includes('memset(block,NEUTRAL,sizeof(block))'));
-assert(worker.includes('if(choice==SILENCE)'));
+assert(worker.includes('mode==SLEEP_DAC && self.audio'));
+assert(worker.includes('pdMS_TO_TICKS(1500)'));
+assert(worker.includes('self.closeDac()'));
+assert(worker.includes('memset(block,code,sizeof(block))'));
+assert(worker.includes('choice>=SILENCE'));
 assert(sig.includes('if(from==to)return true;'));
-for(const low of [0,1])for(const choice of [-1,0,7,8,807,900]){
- const cmd=2048|(low?1024:0)|(choice<8?0:choice+1);
+for(const low of [0,1,2])for(const choice of [-1,0,7,8,807,900,1000]){
+ const cmd=4096|(low<<10)|(choice<8?0:choice+1);
  assert.equal((cmd&1023)-1,choice<8?-1:choice);
- assert.equal((cmd>>10)&1,low);
+ assert.equal((cmd>>10)&3,low);
 }
 for(let i=0;i<4;i++)for(let old=0;old<32;old++){
  const migrated=(old&7)|(levels[old>>3]<<3);

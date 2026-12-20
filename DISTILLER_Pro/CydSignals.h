@@ -1,5 +1,6 @@
 #pragma once
-#include <driver/dac_cosine.h>
+#include <driver/dac_continuous.h>
+#include "CydPcm.h"
 // Bits 0 and 1 retain the CYD4 RGB and alarm choices.
 struct CydSignals {
   enum : uint8_t { STATUS=1, ALARM=2, CLICK=4, SAVED=8, WARN=16, FLASH=32, SUCCESS=64, EVENTS=128 };
@@ -7,16 +8,17 @@ struct CydSignals {
   uint8_t palette=0,preview=0;
   // Each event uses 3 bits for the melody and 2 bits for DAC attenuation.
   uint8_t sounds[4]={0,1,2,3};
-  uint16_t frequency=0;
-  uint8_t gain=0;
+  TaskHandle_t player=nullptr;
+  uint32_t lastAlert=0;
+  bool alertPlaying=false;
   int edit=-1;
   uint8_t draft=0;
   uint32_t editBase=0;
-  bool sounding=false,ledTab=false;
+  bool ledTab=false;
   enum Effect { NONE, PRESS, ACCEPT, TEST_SOUND, TEST_RGB };
   Effect effect=NONE,pending=NONE;
   uint32_t epoch=0,stamp=0;
-  dac_cosine_handle_t audio=nullptr;
+  dac_continuous_handle_t audio=nullptr;
   void rgb(uint8_t value){
     if(value==mask)return;
     mask=value;
@@ -39,7 +41,7 @@ struct CydSignals {
       apply(p.getUInt("signals10",config()));
       p.end();
     }
-    configure(1100,0);
+    startAudio();
   }
   static uint8_t soundAt(uint32_t value,int i){
     return (value>>(10+5*i))&31;
@@ -63,48 +65,60 @@ struct CydSignals {
     if(ok)apply(next);
     return ok;
   }
-  bool configure(uint16_t hz,uint8_t volume){
-    if(audio && frequency==hz && gain==volume)return true;
-    if(audio){
-      if(dac_cosine_del_channel(audio)!=ESP_OK)return false;
-      audio=nullptr;
+  void startAudio(){
+    dac_continuous_config_t c={};
+    c.chan_mask=DAC_CHANNEL_MASK_CH1; // GPIO26
+    c.desc_num=6;
+    c.buf_size=512;
+    c.freq_hz=44100;
+    if(dac_continuous_new_channels(&c,&audio)!=ESP_OK){audio=nullptr;return;}
+    if(dac_continuous_enable(audio)==ESP_OK){
+      if(xTaskCreate(worker,"cydAudio",3072,this,2,&player)==pdPASS)return;
+      dac_continuous_disable(audio);
     }
-    dac_cosine_config_t c={};
-    c.chan_id=DAC_CHAN_1;
-    c.freq_hz=hz;
-    c.atten=static_cast<dac_cosine_atten_t>(3-volume);
-    if(dac_cosine_new_channel(&c,&audio)!=ESP_OK){audio=nullptr;return false;}
-    frequency=hz;
-    gain=volume;
-    return true;
+    dac_continuous_del_channels(audio);
+    audio=nullptr;
   }
-  void output(uint16_t hz,uint8_t volume){
-    if(sounding && (frequency!=hz || gain!=volume)){
-      if(dac_cosine_stop(audio)!=ESP_OK)return;
-      sounding=false;
-    }
-    if(hz && !sounding && configure(hz,volume)){
-      sounding=dac_cosine_start(audio)==ESP_OK;
-    }
+  void play(int choice){
+    if(player)xTaskNotify(player,choice+1,eSetValueWithOverwrite);
   }
-  static uint16_t note(uint8_t pattern,uint32_t age){
-    // Start time and duration in ms, frequency in Hz. Zero duration ends the phrase.
-    struct Note {uint16_t start,duration,hz;};
-    static const Note tunes[8][4]={
-      {{0,28,1250}},
-      {{0,70,784},{95,115,1175}},
-      {{0,110,988},{205,110,988}},
-      {{0,155,1320},{175,155,740},{350,155,1320},{525,155,740}},
-      {{0,220,660}},
-      {{0,60,1047},{120,60,1047},{240,60,1047}},
-      {{0,85,1319},{120,110,988},{260,160,659}},
-      {{0,80,659},{105,80,831},{210,80,988},{315,180,1319}}
-    };
-    for(const auto& n:tunes[pattern&7]){
-      if(!n.duration || age<n.start)break;
-      if(age<n.start+n.duration)return n.hz;
+  bool writeBlock(uint8_t *block){
+    size_t written=0;
+    return dac_continuous_write(audio,block,256,&written,100)==ESP_OK && written==256;
+  }
+  static void worker(void *arg){
+    auto &self=*static_cast<CydSignals*>(arg);
+    uint8_t block[256];
+    for(int i=0;i<256;i++)block[i]=(i+1)/2;
+    self.writeBlock(block);
+    uint32_t cmd=0;
+    for(;;){
+      if(!cmd)xTaskNotifyWait(0,UINT32_MAX,&cmd,portMAX_DELAY);
+      if(!cmd)continue;
+      const auto &p=phrases[(cmd-1)&7];
+      static const int peaks[]={2,6,16,40};
+      int gain=peaks[(cmd-1)>>3],error=0,prev=0;
+      cmd=0;
+      for(size_t offset=0;offset<p.length;offset+=64){
+        // Four DAC samples per source sample. Carry quantization error
+        // forward so even the quietest decays retain fractional steps.
+        for(int i=0;i<64;i++){
+          int next=offset+i<p.length?p.data[offset+i]:0;
+          for(int k=1;k<=4;k++){
+            int v=(prev*(4-k)+next*k)*gain+error;
+            int out=(v+65536+256)/512-128;
+            error=v-out*512;
+            block[4*i+k-1]=128+out;
+          }
+          prev=next;
+        }
+        if(!self.writeBlock(block))break;
+        if(xTaskNotifyWait(0,UINT32_MAX,&cmd,0)==pdTRUE)break;
+      }
+      int last=int(block[255])-128;
+      for(int i=0;i<256;i++)block[i]=128+last*(255-i)/256;
+      self.writeBlock(block);
     }
-    return 0;
   }
   static uint8_t flashColor(uint8_t color){
     return color==1?5:color==2?7:6;
@@ -164,7 +178,8 @@ struct CydSignals {
   void tick(){
     uint32_t now=millis();
     int level=currentTopAlertState();
-    if(previous!=level){epoch=now;previous=level;}
+    bool changed=previous!=level,requested=pending!=NONE;
+    if(changed){epoch=now;previous=level;}
     if(pending!=NONE){effect=pending;stamp=now;pending=NONE;}
     uint32_t age=now-stamp,t=now-epoch;
     if(age>=1500||level==2)effect=NONE;
@@ -177,25 +192,17 @@ struct CydSignals {
     if(!level && effect==PRESS && (flags&FLASH) && age<85)light=flashColor(palette);
     if(!level && effect==ACCEPT && (flags&SUCCESS) && age<270)light=(age<100||age>=170)?2:0;
     rgb(light);
-    uint8_t sound=0;
-    uint16_t hz=0;
-    if(level==2){
-      sound=sounds[3];
-      if(flags&ALARM)hz=note(sound,t%3000);
-    }else if(level==1 && (flags&WARN) && t%30000<680){
-      sound=sounds[2];
-      hz=note(sound,t%30000);
-    }else if(effect==TEST_SOUND && !level){
-      sound=preview;
-      hz=note(sound,age);
-    }else if(effect==PRESS && (flags&CLICK)){
-      sound=sounds[0];
-      hz=note(sound,age);
-    }else if(effect==ACCEPT && (flags&SAVED)){
-      sound=sounds[1];
-      hz=note(sound,age);
-    }
-    output(hz,sound>>3);
+    bool enabled=level==2?(flags&ALARM):level==1&&(flags&WARN);
+    if(enabled){
+      if(changed || !alertPlaying || now-lastAlert>=(level==2?3000U:30000U)){
+        play(sounds[level+1]);
+        lastAlert=now;
+      }
+    }else if(!level && requested && effect==TEST_SOUND)play(preview);
+    else if(level!=2 && requested && effect==PRESS && (flags&CLICK))play(sounds[0]);
+    else if(level!=2 && requested && effect==ACCEPT && (flags&SAVED))play(sounds[1]);
+    else if(changed || alertPlaying)play(-1);
+    alertPlaying=enabled;
   }
   uint8_t bitFor(int i){
     static const uint8_t bits[2][4]={{CLICK,SAVED,WARN,ALARM},{STATUS,EVENTS,FLASH,SUCCESS}};
@@ -215,12 +222,11 @@ struct CydSignals {
     tft.fillCircle(on?291:267,y+15,7,on?uiBg():uiText());
   }
   void drawEditor(){
-    const char* names[]={"Щелчок","Подъём","Два сигнала","Сирена","Гудок","Три сигнала","Спуск","Аккорд"};
     const char* titles[]={"КАСАНИЕ","СОХРАНЕНИЕ","ПОРОГ ИЛИ СБОЙ","АВАРИЯ"};
     drawScreenHeader(titles[edit]);
     tft.fillRoundRect(8,45,304,42,6,uiPanel());
     uiLabel(20,72,25,"<",uiAccent(),uiPanel());
-    uiLabel(80,72,178,names[draft&7],uiText(),uiPanel());
+    uiLabel(80,72,178,phrases[draft&7].name,uiText(),uiPanel());
     uiLabel(284,72,22,">",uiAccent(),uiPanel());
     uiLabel(12,111,290,"Громкость",uiText(),uiBg());
     for(int k=0;k<4;k++){

@@ -1,0 +1,82 @@
+// Run from the repository root with Playwright and Edge installed.
+const fs=require('fs'),assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+(async()=>{
+ const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'msedge',headless:true});
+ try {
+ const page=await browser.newPage({viewport:{width:390,height:860}});
+ page.setDefaultTimeout(4000);
+ page.on('pageerror',e=>console.log(e.message.slice(0,100)));
+ let config=109+(1<<15)+(2<<20)+(3<<25);
+ const actions=[];
+ await page.route('**/*',async r=>{
+  const req=r.request(),url=new URL(req.url());
+  if(url.pathname==='/panel')return r.fulfill({contentType:'text/html',body:fs.readFileSync('DISTILLER_Pro/web_source.html')});
+  if(url.pathname==='/api/signals'){
+    if(req.method()==='POST'){
+      assert.equal(req.headers()['x-requested-with'],'MoonshineMonitor');
+      const params=new URLSearchParams(req.postData());
+      actions.push(params.get('action'));
+      if(params.get('action')==='save'){
+       if(Number(params.get('base'))!==config)return r.fulfill({status:409,body:'Обновить'});
+       config=Number(params.get('value'));
+      }
+    }
+    return r.fulfill({json:{audio:true,config}});
+  }
+  return r.fulfill({json:{}});
+ });
+ await page.goto('http://cyd.test/panel');
+ await page.evaluate(()=>document.getElementById('soundSettingsLink').click());
+ await page.waitForSelector('#cydControls:enabled');
+
+ assert(await page.isVisible('#deviceTune0'));
+ assert.equal(await page.locator('.soundSlot:visible').count(),1);
+ assert.equal(await page.locator('#deviceTune0 option').count(),8);
+ assert.equal(await page.textContent('#deviceLevel0Value'),'Очень тихо · 1/4');
+ for(let i=0;i<4;i++){
+   await page.locator('.eventTiles button').nth(i).click();
+   assert(await page.isVisible('#deviceTune'+i));
+   assert.equal(await page.inputValue('#deviceTune'+i),require('../tools/sounds.cjs').names[i]);
+ }
+ await page.selectOption('#deviceTune3',{index:7});
+ await page.fill('#deviceLevel3','4');
+ assert.equal(await page.textContent('#deviceLevel3Value'),'Громко · 4/4');
+ await page.click('.signalTabs button:nth-child(3)'); await page.locator('.sound-panel summary').first().click();
+ await page.fill('#localLevelalarm','41');
+ await page.fill('#soundLevel','78');
+ assert.equal(await page.textContent('#localLevelalarmValue'),'41%');
+ assert.equal(await page.textContent('#soundLevelValue'),'78%');
+
+ const peaks=await page.evaluate(()=>{
+  const values=[];
+  for(const name of Object.keys(tonePatterns)){
+    tonePrefs.alarm=name;
+    const pcm=synthTone284('alarm');
+    values.push(pcm.reduce((peak,v)=>Math.max(peak,Math.abs(v)),0));
+  }
+  return values;
+ });
+ console.log('Browser peaks',peaks.length,Math.min(...peaks),Math.max(...peaks));
+ assert(peaks.length===12&&peaks.every(v=>v>0&&v<.25));
+ await page.click('.signalTabs button:first-child');
+ await page.click('[data-event="3"]');
+ await page.click('.signalTabs button:nth-child(2)');
+ assert(!await page.isVisible('#speakerPane'));
+ assert(!await page.isVisible('.sound-panel'));
+ await page.selectOption('#cydColor',{index:1});  await page.click('#cydShow');
+ await page.click('#cydSave');
+ await page.waitForSelector('#cydControls:enabled');
+ assert.equal(config,109+256+(1<<15)+(2<<20)+(31<<25));
+ assert.deepEqual(actions,['sound','light','save']);
+ config=1;
+ await page.click('#cydSave');
+ await page.waitForSelector('#cydControls:enabled');
+ assert.equal(await page.textContent('#cydResult'),'Обновить');
+ await page.click('#cydReload');
+ await page.waitForSelector('#cydControls:enabled');
+ assert.equal(await page.locator('#boardSignals input:checked').count(),1);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('cydVolume.alarm')),'41');
+ console.log('Signals UI OK');
+ } finally {await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1});

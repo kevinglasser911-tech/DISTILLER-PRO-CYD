@@ -74,7 +74,7 @@ static void healthCpuSample(){
 static void healthCpuBegin(){healthCpuSample();}
 static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD10"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD11"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -1761,7 +1761,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD10","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD11","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};

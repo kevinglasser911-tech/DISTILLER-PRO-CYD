@@ -27,8 +27,11 @@ function meter(width){
 }
 function measure(wave,pct,compare){
  const gain=pct*pct+25-Math.floor((pct+3)/4);
- const bias=(gain<=600?12:gain<=1500?24:48)*65536;
- const point=i=>Math.trunc((wave[i]||0)*gain/125);
+ const bias=52*65536;
+ const point=i=>{
+  const v=Math.trunc((wave[i]||0)*gain/125);
+  return i>=64?v:Math.floor(v*i*i*(192-2*i)/2**18);
+ };
  const sample=shaper();
  const modern=meter(32),legacy=meter(8);
  let last=bias,a=0,b=0,c=point(0),d=point(1),sum=0,prev=0,error=0;
@@ -39,6 +42,7 @@ function measure(wave,pct,compare){
    for(let t=1;t<=8;t++){
     const x=last+(((next-last)*t)>>3),q=sample(x);
     assert(q>=0&&q<128);
+    if(!i&&k===1&&t===1)assert.equal(q,52);
     sum+=(q-bias/65536)*(x-bias);
     if(compare)modern.add(q-x/65536);
    }
@@ -64,7 +68,7 @@ function measure(wave,pct,compare){
 let worst=0,tail=0;
 for(let pct=1;pct<=100;pct++){
  const gain=pct*pct+25-Math.floor((pct+3)/4);
- const bias=gain<=600?12:gain<=1500?24:48;
+ const bias=52;
  const filter=shaper(),m=meter(32),old=meter(8);
  for(let n=1;n<=8192;n++){
   const curve=Math.floor(n*n*(24576-2*n)/2**23);

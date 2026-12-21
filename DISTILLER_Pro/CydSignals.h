@@ -1,6 +1,7 @@
 #pragma once
 #include <driver/dac_continuous.h>
 #include "CydPcm.h"
+#include "CydPcmDecoder.h"
 // Bits 0 and 1 retain the CYD4 RGB and alarm choices.
 struct CydSignals {
   enum : uint8_t { STATUS=1, ALARM=2, CLICK=4, SAVED=8, WARN=16, FLASH=32, SUCCESS=64, EVENTS=128 };
@@ -27,6 +28,9 @@ struct CydSignals {
   Effect effect=NONE,pending=NONE;
   uint32_t epoch=0,stamp=0;
   dac_continuous_handle_t audio=nullptr;
+  // Written by the audio task, sampled by the HTTP handler.
+  enum AudioStatus : uint8_t { WAITING, READY, DAC_ERROR, TASK_ERROR, WRITE_ERROR };
+  std::atomic<uint8_t> audioStatus{WAITING};
   void rgb(uint8_t value){
     if(value==mask)return;
     mask=value;
@@ -120,9 +124,11 @@ struct CydSignals {
       return;
     }
     closeDac();
+    audioStatus=TASK_ERROR;
   }
   void closeDac(){
     if(!audio)return;
+    if(audioStatus==READY)audioStatus=WAITING;
     dac_continuous_disable(audio);
     dac_continuous_del_channels(audio);
     audio=nullptr;
@@ -135,10 +141,11 @@ struct CydSignals {
     c.buf_size=2048;
     c.freq_hz=352800;
     if(dac_continuous_new_channels(&c,&audio)==ESP_OK){
-      if(dac_continuous_enable(audio)==ESP_OK)return true;
+      if(dac_continuous_enable(audio)==ESP_OK){audioStatus=READY;return true;}
       dac_continuous_del_channels(audio);
     }
     audio=nullptr;
+    audioStatus=DAC_ERROR;
     quiet();
     return false;
   }
@@ -149,7 +156,9 @@ struct CydSignals {
   }
   bool writeBlock(uint8_t *block){
     size_t written=0;
-    return dac_continuous_write(audio,block,1024,&written,100)==ESP_OK && written==1024;
+    bool ok=dac_continuous_write(audio,block,1024,&written,100)==ESP_OK && written==1024;
+    if(!ok)audioStatus=WRITE_ERROR;
+    return ok;
   }
   // DAC codes in Q16. Second-order error feedback moves rounding noise
   // above the audio band. Do not recirculate residuals through silence.
@@ -234,9 +243,10 @@ struct CydSignals {
       Shaper filter;
       int last=bias;
       bool ok=self.ramp(block,idle,bias);
+      CydPcmDecoder pcm(p.data);
       auto point=[&](size_t i)->int{
         if(i>=p.length)return 0;
-        int v=int(p.data[i])*gain/125;
+        int v=pcm.next()*gain/125;
         // Ease the first 5.8 ms, including percussive sounds.
         if(i>=64)return v;
         int n=int(i);
@@ -309,7 +319,7 @@ struct CydSignals {
     return elapsed>=(mode==3?3000:mode==4?15000:mode==5?30000:mode==6?60000:300000);
   }
   void sendState(){
-    String state=String("{\"config\":")+String(config())+",\"options\":"+String(options)+",\"audio\":"+(player?"true":"false")+"}";
+    String state=String("{\"config\":")+String(config())+",\"options\":"+String(options)+",\"audio\":"+(player?"true":"false")+",\"audioStatus\":"+String(audioStatus.load())+"}";
     webServer.sendHeader("Cache-Control","no-store");
     webServer.send(200,"application/json",state);
   }

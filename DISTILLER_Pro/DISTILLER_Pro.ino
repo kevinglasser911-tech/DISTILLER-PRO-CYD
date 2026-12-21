@@ -74,7 +74,7 @@ static void healthCpuSample(){
 static void healthCpuBegin(){healthCpuSample();}
 static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD17"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD18"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -303,6 +303,10 @@ static const int BATTERY_CAL_DATE_ADDR=376;
 struct BatteryCalDate {uint32_t magic,epoch;};
 static const uint32_t BATTERY_CAL_DATE_MAGIC=0x42434432UL;
 BatteryPrefsStore batteryCfg = {BATTERY_PREFS_MAGIC, 1.0f, 3.30f, 1, {0,0,0}};
+// Reserved byte was zero on CYD17. Only an explicit opt-out disables ADC.
+static constexpr uint8_t BATTERY_OFF=0xA5;
+static bool batteryEnabled(){return batteryCfg.reserved[0]!=BATTERY_OFF;}
+
 
 struct Sensor3Store {
   uint32_t magic;
@@ -848,9 +852,19 @@ float *channelAlarmPtr(uint8_t c) { return c==0 ? &cfg.alarm1 : c==1 ? &cfg.alar
 const char *channelName(uint8_t c) { return c==0 ? cfg.name1 : c==1 ? cfg.name2 : sensor3Cfg.name; }
 float channelTemperature(uint8_t c) { return c==0 ? temp1 : c==1 ? temp2 : temp3; }
 bool channelFound(uint8_t c) { return c==0 ? sensor1Found : c==1 ? sensor2Found : sensor3Found; }
-bool channelReadOk(uint8_t c) {
+// The alarm path keeps its debounce window. Charts and readiness must
+// never claim a failed conversion produced a live temperature.
+static bool channelAlarmSample(uint8_t c) {
   return c<3 && channelMonitored(c) && sensorLink112[c].fresh(millis()) && validTemperature(channelTemperature(c));
 }
+bool channelReadOk(uint8_t c) {
+  return channelAlarmSample(c) && channelFound(c) && !sensorLink112[c].stale;
+}
+static bool channelsReady(){
+  for(uint8_t i=0;i<3;i++)if(channelMonitored(i)&&!channelReadOk(i))return false;
+  return sensorMask!=0;
+}
+
 
 static bool validWifiStore(const WifiStore& ws) {
   if(ws.magic!=WIFI_STORE_MAGIC || ws.ssid[32]!=0 || ws.password[63]!=0 || !ws.ssid[0])return false;
@@ -1296,7 +1310,12 @@ void updateSensors() {
     sensorScanRequested = false;scanSensors();lastScan=millis();now=lastScan;
   }
   if (!conversionPending && now - lastConversion >= 1500UL) {
-    sensors.requestTemperatures();conversionStarted=millis();lastConversion=conversionStarted;conversionPending=true;
+    sensors.requestTemperatures();
+    conversionStarted=millis();
+    lastConversion=conversionStarted;
+    conversionPending=true;
+    // now was sampled before the 1-Wire command. Check elapsed time on the next loop.
+    return;
   }
   if (conversionPending && now - conversionStarted >= 800UL) {
     float *temps[3] = {&temp1,&temp2,&temp3};
@@ -1401,6 +1420,7 @@ static void drawPhoneBattery136(){
   const uint16_t bg=uiHeader();
   const uint16_t ink=uiColor(!tftBatteryValid?GRAY:tftBatteryCritical?RED:tftBatteryLow?YELLOW:GREEN);
   tft.fillRect(249,1,69,20,bg);
+  if(!batteryEnabled())return;
   char pct[8]="--%";
   if(tftBatteryValid)snprintf(pct,sizeof(pct),"%u%%",(unsigned)tftBatteryPercent);
   tft.setTextSize(1);tft.setTextColor(tftBatteryLow||tftBatteryCritical?ink:uiText(),bg);
@@ -1432,7 +1452,7 @@ int8_t currentTopAlertState(){
     if(channelMonitored(ch) && addressEmpty(rom)) { if(!sensorStarting(ch))level=1; continue; }
     if(addressEmpty(rom) || !channelMonitored(ch))continue; // резервный слот не поднимает тревогу
     float t=channelTemperature(ch);
-    if(!channelFound(ch)||!channelReadOk(ch)||!validTemperature(t)){if(!sensorStarting(ch))level=1;}
+    if(!channelFound(ch)||!channelAlarmSample(ch)||!validTemperature(t)){if(!sensorStarting(ch))level=1;}
     else if(t>=*channelAlarmPtr(ch))return 2;
     else if(t>=*channelWarningPtr(ch))level=1;
   }
@@ -1531,14 +1551,18 @@ uint8_t getVisibleSensorChannels(uint8_t out[3]){
   for(uint8_t c=0;c<3&&count<limit;c++)if(channelMonitored(c))out[count++]=c;
   return count;
 }
-uint8_t channelUiState(uint8_t ch){
+uint8_t channelEventState(uint8_t ch){
   const uint8_t *rom=ch==0?cfg.address1:ch==1?cfg.address2:sensor3Cfg.address;
   if(!channelMonitored(ch))return 5;
-  if(sensorStarting(ch)&&!channelReadOk(ch))return 5;
+  if(sensorStarting(ch)&&!channelAlarmSample(ch))return 5;
   if(!channelFound(ch))return 0;
   float temp=channelTemperature(ch);
-  if(!channelReadOk(ch)||!validTemperature(temp))return 4;
+  if(!channelAlarmSample(ch)||!validTemperature(temp))return 4;
   return temp>=*channelAlarmPtr(ch)?3:temp>=*channelWarningPtr(ch)?2:1;
+}
+uint8_t channelUiState(uint8_t ch){
+  uint8_t st=channelEventState(ch);
+  return st==1 && !channelReadOk(ch)?4:st;
 }
 // A single geometry rule for every font and value, including negative temperatures.
 bool horizontalTftCards(){return screenCfg.layout==1 || (screenCfg.layout==2 && currentCount>1);}
@@ -1586,7 +1610,7 @@ void drawChannelValue(CardBox b,uint8_t ch){
   const uint16_t color=uiColor(state==3?RED:state==2?ORANGE:WHITE);
   const char *status=state==3?"АВАРИЯ":state==2?"ВНИМАНИЕ":state==1?"НОРМА":state==5?(channelMonitored(ch)?"ОЖИДАНИЕ":"РЕЗЕРВ"):state==4?"СБОЙ ЧТЕНИЯ":"НЕТ СВЯЗИ";
   const bool stale=channelMonitored(ch)&&sensorLink112[ch].hasGood&&(!valid||sensorLink112[ch].stale);
-  if(stale&&valid&&state==1){status="СТАРЫЕ ДАННЫЕ";state=4;}
+  if(stale&&state==4&&channelAlarmSample(ch))status="СТАРЫЕ ДАННЫЕ";
   char val[22];formatTftTemperature130(ch,val,sizeof(val));
   if(screenCfg.layout==2){
     bg=uiBg();
@@ -1725,7 +1749,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD17","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD18","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -1756,7 +1780,7 @@ void drawMenuRow(uint8_t index,bool selected){
   else if(index==2)detail=processModes[cfg.processMode];
   else if(index==3)detail=homeWifiConnectedNow()?"Wi-Fi OK":wifiAPEnabled?"AP":"НЕТ СЕТИ";
   else if(index==4){const char *themes[]={"ГРАФИТ","ЧЕРНЫЙ","КОНТРАСТ","ИЗУМРУД","ЯНТАРЬ","ИНДУСТРИЯ"};detail=themes[screenCfg.theme<6?screenCfg.theme:0];}
-  else if(index==5){if(tftBatteryValid)snprintf(value,sizeof(value),"%u%%",(unsigned)tftBatteryPercent);else snprintf(value,sizeof(value),"Нет данных");detail=value;}
+  else if(index==5){if(!batteryEnabled())snprintf(value,sizeof(value),"Выкл");else if(tftBatteryValid)snprintf(value,sizeof(value),"%u%%",(unsigned)tftBatteryPercent);else snprintf(value,sizeof(value),"Нет данных");detail=value;}
   uiLabel(x+36,y+37,111,detail,detailColor,bg);
 }
 void drawMenu(){
@@ -2711,7 +2735,8 @@ static void resetBatteryCritical(){batteryCriticalLatched=false;batteryCriticalS
 static bool batteryLow(){return batterySensorOk&&batteryLowLatched;}
 static float batteryCriticalVoltage(){return fmaxf(3.00f,batteryCfg.lowVoltage-0.10f);}
 static void batterySummary(char *out,size_t size){
-  if(batterySensorOk)snprintf(out,size,"%.2f В · %u%% · %s",batteryVoltage,batteryPercent,batteryCritical()?"КРИТИЧЕСКИЙ":batteryLow()?"НИЗКИЙ":"НОРМА");
+  if(!batteryEnabled())snprintf(out,size,"КОНТРОЛЬ АКБ ВЫКЛ");
+  else if(batterySensorOk)snprintf(out,size,"%.2f В · %u%% · %s",batteryVoltage,batteryPercent,batteryCritical()?"КРИТИЧЕСКИЙ":batteryLow()?"НИЗКИЙ":"НОРМА");
   else snprintf(out,size,"НЕТ ИЗМЕРЕНИЯ");
 }
 // Build the reply on the main loop, not in the network worker. Only current
@@ -2742,9 +2767,9 @@ static void tgPanelText114(uint8_t command,char* out,size_t cap){
   }
   if(!shown){sensorIssue=true;text+="\nНет активных датчиков";}
  }
- if(status){text+="\n\nАккумулятор: ";if(batterySensorOk){text+=String(batteryPercent);text+="% · ";text+=String(batteryVoltage,2);text+=" В";if(batteryCritical())text+=" · КРИТИЧЕСКИЙ";else if(batteryLow())text+=" · НИЗКИЙ";}else text+="Нет измерения";}else if(command==TG_CMD_BATTERY){char b[100];batterySummary(b,sizeof(b));text="DISTILLER PRO · Аккумулятор\n";text+=b;}
+ if(status){text+="\n\nАккумулятор: ";if(batterySensorOk){text+=String(batteryPercent);text+="% · ";text+=String(batteryVoltage,2);text+=" В";if(batteryCritical())text+=" · КРИТИЧЕСКИЙ";else if(batteryLow())text+=" · НИЗКИЙ";}else text+=batteryEnabled()?"Нет измерения":"Контроль выключен";}else if(command==TG_CMD_BATTERY){char b[100];batterySummary(b,sizeof(b));text="DISTILLER PRO · Аккумулятор\n";text+=b;}
  if(status||command==TG_CMD_WIFI){text+=status?"\nWi-Fi: ":"DISTILLER PRO · Wi-Fi\n";if(homeWifiConnectedNow()){int rssi=WiFi.RSSI();if(!status){text+=WiFi.SSID();text+="\nIP: ";text+=WiFi.localIP().toString();text+="\nСигнал: ";}text+=String(wifiPercent122(rssi));text+="%";if(!status){text+=" · ";text+=String(rssi);text+=" dBm";}}else text+="Нет подключения";}
- if(status){text+="\nСистема: ";text+=sensorIssue||!batterySensorOk||batteryLow()||batteryCritical()||!homeWifiConnectedNow()?"Требует внимания":"В норме";}
+ if(status){text+="\nСистема: ";text+=sensorIssue||(batteryEnabled()&&!batterySensorOk)||batteryLow()||batteryCritical()||!homeWifiConnectedNow()?"Требует внимания":"В норме";}
  if(command==TG_CMD_EVENTS){text="DISTILLER PRO · Последние события";if(!eventCount)text+="\nЖурнал пуст";for(uint8_t n=0;n<eventCount&&n<3;n++){const EventItem& e=eventData[(eventHead+EVENT_CAPACITY-1-n)%EVENT_CAPACITY];text+="\n\n";text+=e.level==2?"Авария · ":e.level==1?"Внимание · ":"Событие · ";if(e.epoch>=1700000000UL){time_t ts=(time_t)e.epoch;char stamp[48];if(tgLocalStamp128(ts,"%d.%m %H:%M",stamp,sizeof(stamp))){text+=stamp;text+='\n';}}else {text+=e.boot==eventBoot?"После запуска\n":"До перезапуска\n";}text+=e.text;}}
  if(command==TG_CMD_INFO){text="DISTILLER PRO · Об устройстве\nПрошивка: ";text+=DISTILLER_FIRMWARE_VERSION;text+="\nПлата: ";text+=DISTILLER_DEVICE_MODEL;unsigned long sec=millis()/1000UL;char t[64];snprintf(t,sizeof(t),"\nВремя работы: %lu д %02lu:%02lu:%02lu",sec/86400,(sec/3600)%24,(sec/60)%60,sec%60);text+=t;}
  if(status||command==TG_CMD_TEMP||command==TG_CMD_BATTERY||command==TG_CMD_WIFI||command==TG_CMD_INFO||command==TG_CMD_EVENTS){time_t now=time(nullptr);char stamp[48];if(tgLocalStamp128(now,"%H:%M:%S",stamp,sizeof(stamp))){text+="\n\nОбновлено: ";text+=stamp;}}
@@ -2765,7 +2790,12 @@ static bool commitBatteryPrefs(const BatteryPrefsStore& next,bool calibrated){
   if(calibrated||next.calibration!=old.calibration){time_t now=time(nullptr);BatteryCalDate date={BATTERY_CAL_DATE_MAGIC,(calibrated&&now>1700000000&&now<4102444800LL)?(uint32_t)now:0U};EEPROM.put(BATTERY_CAL_DATE_ADDR,date);}
   EEPROM.put(BATTERY_PREFS_ADDR,next);
   if(!persistEeprom()){EEPROM.put(BATTERY_PREFS_ADDR,old);EEPROM.put(BATTERY_CAL_DATE_ADDR,oldDate);persistEeprom();return false;}
-  if(next.calibration!=old.calibration){resetBatteryHistory271();batCalibrationAt271=0;}batteryCfg=next;++batteryRevision;bumpSettingsRevision();resetBatteryMeasurements();return true;
+  const bool changedMode=next.reserved[0]!=old.reserved[0];
+  if(changedMode||next.calibration!=old.calibration)resetBatteryHistory271();
+  if(next.calibration!=old.calibration)batCalibrationAt271=0;
+  batteryCfg=next;++batteryRevision;bumpSettingsRevision();resetBatteryMeasurements();
+  if(changedMode && page==PAGE_MAIN && !screenBlanked)drawTopStatusBar(true);
+  return true;
 }
 
 uint16_t readBatteryAdcAverage() {
@@ -2795,6 +2825,10 @@ static void updateBatteryPercent104(uint8_t estimated,bool initial,bool critical
 }
 
 void batteryTask() {
+  if(!batteryEnabled()){
+    batterySensorOk=false;batteryRaw=0;batteryVoltage=NAN;batteryPercent=0;
+    return;
+  }
   const uint32_t now=millis();
   if (batteryLastSampleMs && (uint32_t)(now-batteryLastSampleMs)<BATTERY_SAMPLE_INTERVAL_MS) return;
   batteryLastSampleMs=now;++batterySampleSeq;
@@ -2844,12 +2878,13 @@ bool updateTftBatteryLevel() {
 }
 
 static void appendBatteryJson119(String &json,bool history) {
-  const char *state=!batterySensorOk?"Ошибка измерения GPIO35":
+  const char *state=!batteryEnabled()?"Контроль АКБ выключен":!batterySensorOk?"Ошибка измерения GPIO35":
     batteryCritical()?"Критический заряд":
     batteryLow()?"Низкий заряд":
     batteryChargeState==1?"Рост напряжения":
     batteryChargeState==-1?"Снижение напряжения":"Напряжение стабильно";
   json += F("{\"ok\":true,\"sensorOk\":"); json += batterySensorOk?F("true"):F("false");
+  json += F(",\"enabled\":"); json += batteryEnabled()?F("true"):F("false");
   json += F(",\"raw\":"); json += String(batteryRaw);
   json += F(",\"revision\":");json+=String(batteryRevision);
   json += F(",\"sampleSeq\":");json+=String(batterySampleSeq);
@@ -2874,7 +2909,9 @@ String buildBatteryJson(bool history) {
 
 static float smartRate[3]={NAN,NAN,NAN};
 static uint8_t smartState[3]={0,0,0};
-static bool smartReady=false;
+static uint8_t liveSensorState(uint8_t i){
+  return !channelMonitored(i)?0:channelReadOk(i)?2:sensorStarting(i)?3:1;
+}
 static uint8_t smartFlags107[3]={};
 static uint16_t smartBad107[3]={},smartEpisodes107[3]={},smartJumps107[3]={};
 static uint8_t smartMode107=0;
@@ -2897,9 +2934,10 @@ String buildStatusJson() {
   json += F(",\"uptime\":"); json += String(millis()/1000UL);
   json += F(",\"configEpoch\":"); json += String(configEpoch);
   json += F(",\"settingsRevision\":");json += String(settingsRevision);
-  json += F(",\"smartReady\":"); json += smartReady?F("true"):F("false");
-  json += F(",\"smartRate\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';if(isfinite(smartRate[i]))json+=String(smartRate[i],2);else json+=F("null");} json+=']';
-  json += F(",\"smartState\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartState[i]);} json+=']';
+  json += F(",\"bootState\":");json+=String(rollbackState117);
+  json += F(",\"smartReady\":"); json += channelsReady()?F("true"):F("false");
+  json += F(",\"smartRate\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';if(channelReadOk(i)&&isfinite(smartRate[i]))json+=String(smartRate[i],2);else json+=F("null");} json+=']';
+  json += F(",\"smartState\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(liveSensorState(i));} json+=']';
   json += F(",\"smartFlags\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartFlags107[i]);} json+=']';
   json += F(",\"smartBad\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartBad107[i]);} json+=']';
   json += F(",\"smartEpisodes\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartEpisodes107[i]);} json+=']';
@@ -2958,9 +2996,10 @@ String buildStatusJson() {
     json += String(alarm, 1);
     json += F(",\"state\":\"");
     if(!channelMonitored(i)) json += F("РЕЗЕРВ");
-    else if(sensorStarting(i)&&!channelReadOk(i)) json += F("ОЖИДАНИЕ");
+    else if(sensorStarting(i)&&!channelAlarmSample(i)) json += F("ОЖИДАНИЕ");
     else if(addressEmpty(sensorRom(i))) json += F("НЕТ ДАТЧИКА");
-    else json += channelState(value, found, channelReadOk(i), warning, alarm,
+    else if(channelAlarmSample(i)&&!channelReadOk(i)&&value<warning)json+=F("СТАРЫЕ ДАННЫЕ");
+    else json += channelState(value, found, channelAlarmSample(i), warning, alarm,
                          !addressEmpty(i==0?cfg.address1:i==1?cfg.address2:sensor3Cfg.address), true);
     json += F("\"}");
   }
@@ -3019,7 +3058,7 @@ void sampleWebTelemetry() {
   int8_t states[3];
   int8_t oldStates[3]={lastEventState1,lastEventState2,lastEventState3};
   for(uint8_t c=0;c<3;c++){
-    int8_t st=channelUiState(c);if(st==5)st=-1;
+    int8_t st=channelEventState(c);if(st==5)st=-1;
     // Search/read failures belong to the same incident; do not emit a second alarm.
     if((st==0||st==4)&&(oldStates[c]==0||oldStates[c]==4))st=oldStates[c];
     states[c]=st;
@@ -3028,12 +3067,13 @@ void sampleWebTelemetry() {
   }
   tgObserve(states, oldStates, now);
   static bool criticalLogged=false,criticalSent=false;
+  if(!batteryEnabled())criticalLogged=criticalSent=false;
   if(batterySensorOk){if(batteryCritical()&&!criticalLogged){addWebEvent("Критический заряд аккумулятора",2);criticalLogged=true;}else if(!batteryCritical()){if(criticalLogged)addWebEvent("Критический заряд снят",0);criticalLogged=false;criticalSent=false;}}
   if(tg.mode){
     if(batteryCritical()&&!criticalSent){char msg[80];snprintf(msg,sizeof(msg),"Критический заряд: %.2f V, %u%%",batteryVoltage,batteryPercent);criticalSent=tgEnqueue(4,255,msg)!=0;}
     static uint32_t lowSince=0;static bool lowSent=false;
     if(batteryLow()){if(!lowSince)lowSince=now;if(!lowSent&&now-lowSince>=30000UL){char msg[80];snprintf(msg,sizeof(msg),"Низкий заряд: %.2f V, %u%%",batteryVoltage,batteryPercent);tgEnqueue(4,255,msg);lowSent=true;}}
-    else {lowSince=0;if(batterySensorOk&&batteryVoltage>batteryCfg.lowVoltage+0.10f)lowSent=false;}
+    else {lowSince=0;if(!batteryEnabled()||(batterySensorOk&&batteryVoltage>batteryCfg.lowVoltage+0.10f))lowSent=false;}
     if(lastEventMode!=255&&lastEventMode!=0&&cfg.processMode==0)tgEnqueue(6,255,"Процесс завершён: режим ожидания");
   }
   int8_t st1=states[0],st2=states[1],st3=states[2];
@@ -3449,6 +3489,7 @@ static void handleBatteryPost(){
   BatteryPrefsStore next=batteryCfg; const bool automatic=webServer.arg("action")=="full";
   const bool measured=webServer.arg("action")=="measured";
   if(automatic||measured){
+    if(!batteryEnabled()){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"Включите измерение АКБ\"}");return;}
     if(automatic&&webServer.arg("confirm")!="FULL_4_20"){webServer.send(400,"application/json","{\"ok\":false}");return;}
     // Fresh independent samples, not the filtered value or a forced percentage.
     uint16_t samples[4];for(uint8_t i=0;i<4;i++)samples[i]=readBatteryAdcAverage();
@@ -3458,6 +3499,11 @@ static void handleBatteryPost(){
   }else if(webServer.arg("action")=="save"){
     if(!readFloatArg("batteryCalibration",next.calibration,0.70f,1.30f)||!readFloatArg("batteryLowVoltage",next.lowVoltage,3.00f,3.60f)||(webServer.arg("batteryChargingDetection")!="0"&&webServer.arg("batteryChargingDetection")!="1")){webServer.send(400,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Проверьте параметры батареи\"}");return;}
     next.chargingDetection=webServer.arg("batteryChargingDetection")=="1";
+    if(webServer.hasArg("batteryEnabled")){
+      const String value=webServer.arg("batteryEnabled");
+      if(value!="0"&&value!="1"){webServer.send(400,"application/json","{\"ok\":false}");return;}
+      next.reserved[0]=value=="0"?BATTERY_OFF:0;
+    }
   }else{webServer.send(400,"application/json","{\"ok\":false}");return;}
   next.magic=BATTERY_PREFS_MAGIC;
   if(!commitBatteryPrefs(next,automatic||measured)){webServer.send(500,"application/json; charset=utf-8","{\"ok\":false,\"error\":\"Ошибка записи Flash. Настройки не сохранены\"}");return;}
@@ -3644,11 +3690,14 @@ void handleSensorAssignPost(){
     if(addressEmpty(sensorRom(c))){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"Сначала выберите физический датчик\"}");return;}
     sensorMask|=bit;sensorKnownMask|=bit;sensorGraceUntil[c]=millis()+5000UL;
   }else if(action=="bind"){
-    if(conversionPending){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"Идёт измерение, повторите действие\"}");return;}
+    if(conversionPending){webServer.send(409,"application/json","{\"ok\":false,\"code\":\"conversion_busy\",\"error\":\"Идёт измерение, повторите действие\"}");return;}
     String rom=webServer.arg("rom");int idx=-1;
     for(uint8_t i=0;i<busRomCount;i++)if(addressToString(busRoms[i])==rom)idx=i;
     if(idx<0){webServer.send(400,"application/json","{\"ok\":false,\"error\":\"Датчик не найден. Повторите поиск\"}");return;}
     for(uint8_t j=0;j<3;j++)if(j!=c&&sameAddress(sensorRom(j),busRoms[idx])){webServer.send(409,"application/json","{\"ok\":false,\"error\":\"Датчик уже назначен другому имени\"}");return;}
+    if(!sensors.isConnected(busRoms[idx])){
+      webServer.send(409,"application/json","{\"ok\":false,\"error\":\"Датчик отключён. Повторите поиск\"}");return;
+    }
     memcpy(sensorRom(c),busRoms[idx],8);sensorMask|=bit;sensorKnownMask|=bit;
   }else{webServer.send(400,"application/json","{\"ok\":false}");return;}
   // Commit mapping + monitor mask together before resetting live measurements.
@@ -3660,6 +3709,7 @@ void handleSensorAssignPost(){
   if(action=="bind"){
     if(c==0){sensor1Found=false;temp1=DEVICE_DISCONNECTED_C;lastValidRead1=0;}else if(c==1){sensor2Found=false;temp2=DEVICE_DISCONNECTED_C;lastValidRead2=0;}else{sensor3Found=false;temp3=DEVICE_DISCONNECTED_C;lastValidRead3=0;}
     sensorReadOk[c]=false;sensorReadFailures[c]=0;sensorLink112[c]=SensorLink112();sensorMissingScans[c]=0;
+    sensorSampleValid110[c]=false;smartRate[c]=NAN;
     sensors.setResolution(sensorRom(c),12);sensorScanRequested=true;sensorGraceUntil[c]=millis()+5000UL;
   }
   addWebEvent("Контроль датчика изменён",0);
@@ -3889,16 +3939,28 @@ static bool startBootRadio(){
 
 // Recovery is deliberately isolated from all normal TFT/sensor/EEPROM handlers.
 #include "ota_update.h"
-// It exposes only health, app OTA and an explicit retry of normal startup.
+// No flash upload on the emergency AP. Only health and normal boot retry.
 static void startRecoveryServer(uint32_t stage){
   recoveryOnly=true; recoveryStage=stage;
 
   cfg.processMode=0;
-  const char* headers[]={"X-OTA-Request","X-OTA-Size","X-OTA-Older","Origin","Sec-Fetch-Site"};
+  const char* headers[]={"X-OTA-Request","Origin","Sec-Fetch-Site"};
   webServer.collectHeaders(headers,sizeof(headers)/sizeof(headers[0]));
   webServer.on("/",HTTP_GET,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/");
-    String html=F(R"REC(<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DISTILLER PRO Recovery</title><style>body{background:#101820;color:#eee;font:16px system-ui;margin:24px;max-width:560px}button,input{font:inherit;margin:10px 0;max-width:100%}button{padding:12px;background:#17685e;color:white;border:0;border-radius:8px}pre{white-space:pre-wrap}progress{width:100%}</style><h2>DISTILLER PRO · Восстановление</h2><p>Обычный запуск не завершён. Датчики и управление процессом не работают. Отключите нагрев, подключите стабильное USB-питание. Выберите файл приложения для CYD и дождитесь окончания записи.</p><p id="status"></p><input id="file" type="file" accept=".bin"><br><button id="upload">Установить прошивку</button><progress id="progress" max="100" value="0"></progress><pre id="msg"></pre><button id="retry">Повторить обычный запуск</button><script>const $=id=>document.getElementById(id);fetch('/health').then(r=>r.text()).then(t=>$('status').textContent=t);$('upload').onclick=()=>{const f=$('file').files[0];if(!f||!confirm('Оборудование отключено? Начать установку?'))return;const x=new XMLHttpRequest();x.open('POST','/api/ota');x.setRequestHeader('X-OTA-Request','1');x.setRequestHeader('X-OTA-Size',String(f.size));x.setRequestHeader('X-OTA-Older','1');x.upload.onprogress=e=>{if(e.lengthComputable)$('progress').value=100*e.loaded/e.total};x.onload=()=>{$('msg').textContent=x.responseText;$('upload').disabled=false};x.onerror=()=>{$('msg').textContent='Ошибка связи';$('upload').disabled=false};const d=new FormData();d.append('firmware',f);$('upload').disabled=true;x.send(d)};$('retry').onclick=async()=>{if(confirm('Повторить обычный запуск?')){await fetch('/recovery/retry',{method:'POST',headers:{'X-OTA-Request':'1'}});$('msg').textContent='Перезапуск'}};</script></html>)REC");
-    webServer.send(200,"text/html; charset=utf-8",html);
+    webServer.send_P(200,"text/html; charset=utf-8",PSTR(R"REC(<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>DISTILLER PRO · Восстановление</title>
+<style>body{background:#101820;color:#eee;font:16px/1.5 system-ui;margin:24px;max-width:560px}button{font:inherit;padding:12px;background:#17685e;color:white;border:0;border-radius:8px}</style>
+<h2>Восстановление CYD</h2><p>Запуск прерван. Датчики и сигнализация не работают. Отключите нагрев и подключите стабильное питание USB.</p>
+<p id="status"></p><button id="retry">Повторить обычный запуск</button>
+<p>Если запуск снова прервётся, используйте USB и инструкцию для ESP32-2432S028R. Полный образ factory.bin стирает настройки, историю и калибровку.</p>
+<script>const msg=document.getElementById('status');fetch('/health').then(r=>r.text()).then(t=>msg.textContent=t);
+document.getElementById('retry').onclick=async function(){
+ if(!confirm('Перезапустить плату?'))return;
+ this.disabled=true;
+ try{const r=await fetch('/recovery/retry',{method:'POST',headers:{'X-OTA-Request':'1'}});
+ if(!r.ok)throw Error();msg.textContent='Перезапуск. Подключитесь к плате заново.';}
+ catch{msg.textContent='Проверьте связь и повторите попытку.';this.disabled=false;}
+};</script></html>)REC"));
   });
   webServer.on("/health",HTTP_GET,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/health");
     String msg="Recovery; boot stage=";msg+=String(recoveryStage);msg+="; heap=";msg+=String(ESP.getFreeHeap());
@@ -4369,6 +4431,7 @@ void setup() {
   updateMainDisplay();
   cydSignals.begin();
   cydCal.begin();
+  otaBootStart();
   bootStage(10,"Setup complete; web server ready");
   bootStableAt=millis();
   radioReport("setup complete");
@@ -4389,24 +4452,7 @@ void loop() {
 #endif
     delay(2);return;
   }
-  if(bootTraceStage==10 && millis()-bootStableAt>=30000UL){
-#if defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
-    static uint8_t verifyAttempts117=0;static uint32_t verifyAt117=0;
-    if(verifyAttempts117<3&&(!verifyAt117||millis()-verifyAt117>=5000UL)){
-      verifyAt117=millis();++verifyAttempts117;esp_ota_img_states_t state;
-      const esp_err_t readState=esp_ota_get_state_partition(esp_ota_get_running_partition(),&state);
-      if(readState==ESP_OK&&state==ESP_OTA_IMG_PENDING_VERIFY){
-        rollbackState117=1;esp_err_t e=esp_ota_mark_app_valid_cancel_rollback();
-        if(e==ESP_OK){rollbackState117=2;bootTraceStage=0;addWebEvent("OTA: запуск новой прошивки подтверждён",0);}
-        else if(verifyAttempts117>=3){rollbackState117=3;addWebEvent("OTA: не удалось подтвердить запуск (3 попытки)",1);}
-      }else if(readState==ESP_OK||readState==ESP_ERR_NOT_FOUND){rollbackState117=4;bootTraceStage=0;}
-      else if(verifyAttempts117>=3){rollbackState117=3;addWebEvent("OTA: ошибка чтения статуса загрузчика",1);}
-    }
-#else
-    bootTraceStage=0; // Bootloader rollback is not enabled; do not claim confirmation.
-#endif
-    if(bootTraceStage==0)Serial.println("BOOT stable");
-  }
+  if(bootTraceStage==10)otaBootTick();
   if(otaRebootAt){if((int32_t)(millis()-otaRebootAt)>=0)ESP.restart();delay(1);return;}
   // Incomplete HTTP multipart must never leave Update running into next request.
   if(radioReportCount<3 && millis()-radioReportAt>=10000UL){radioReportAt=millis();++radioReportCount;radioReport("running");}

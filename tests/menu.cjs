@@ -16,7 +16,7 @@ for(let y=0;y<240;y++)for(let x=0;x<320;x++){
 }
 console.log(count,'grid positions OK');
 const sig=fs.readFileSync(path+'CydSignals.h','utf8');
-const {samples,names}=require('../tools/sounds.cjs');
+const {samples,names,packPcm}=require('../tools/sounds.cjs');
 const header=fs.readFileSync(path+'CydPcm.h','utf8');
 assert.equal(samples.length,16);
 const levels=sig.split('percent[]={')[1].split('}')[0].split(',').map(Number);
@@ -42,7 +42,7 @@ for(let i=0;i<4;i++)for(let old=0;old<32;old++){
 }
 samples.forEach((wave,i)=>{
  assert(header.includes('"'+names[i]+'"'));
- assert.deepEqual(header.split('phrase'+i+'[] PROGMEM = {')[1].split('}')[0].trim().slice(0,-1).split(',').map(Number),wave.map(x=>x||0));
+ assert.deepEqual(header.split('phrase'+i+'[] PROGMEM = {')[1].split('}')[0].trim().slice(0,-1).split(',').map(Number),packPcm(wave));
  assert(!wave[0]&&!wave.at(-1));
  assert(Math.max(...wave.map(Math.abs))===32256);
 });

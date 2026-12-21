@@ -2,19 +2,19 @@
 const fs=require('fs'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 (async()=>{
- const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'msedge',headless:true});
+ const browser=await chromium.launch({...(process.env.BROWSER_PATH?{executablePath:process.env.BROWSER_PATH}:{channel:process.env.BROWSER_CHANNEL||'msedge'}),headless:true});
  try {
  const page=await browser.newPage({viewport:{width:390,height:860}});
  page.setDefaultTimeout(4000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- let rotation=1;
+ let rotation=1, binds=0, batteryOn=true;
  let options=256;
  let config=109+176*2**10+313*2**20+506*2**30+803*2**40;
  const actions=[];
  await page.route('**/*',async r=>{
   const req=r.request(),url=new URL(req.url());
   if(url.pathname==='/panel')return r.fulfill({contentType:'text/html',body:fs.readFileSync('DISTILLER_Pro/web_source.html')});
-  if(url.pathname==='/api/personalization')return r.fulfill({json:{title:'DISTILLER PRO',subtitle:'',build:'CYD17',version:'1.1.36',theme:0}});
+  if(url.pathname==='/api/personalization')return r.fulfill({json:{title:'DISTILLER PRO',subtitle:'',build:'CYD18',version:'1.1.36',theme:0}});
   if(url.pathname==='/api/display')return r.fulfill({json:{revision:1}});
   if(url.pathname==='/api/display/hardware'){
     if(req.method()==='POST'){
@@ -23,6 +23,31 @@ const {chromium}=require('playwright');
      rotation=Number(p.get('rotation'));
     }
     return r.fulfill({json:{ok:true,rotation}});
+  }
+  if(url.pathname==='/api/backup/checkpoint'){
+   return r.fulfill({json:{ok:true,device:'ff',appearance:'',extra:'00',cyd18:'ab'.repeat(80)}});
+  }
+  if(url.pathname==='/api/backup/restore'){
+   const fields=new URLSearchParams(req.postData());
+   assert.equal(fields.get('confirm'),'CHECK_PRIVATE');
+   if(fields.has('cyd18'))assert.equal(fields.get('cyd18'),'ab'.repeat(80));
+   return r.fulfill({json:{ok:true,all:true,telegram:true,mqtt:true,touchMask:fields.has('cyd18')?2:0}});
+  }
+  if(url.pathname==='/api/battery'){
+   if(req.method()==='POST'){
+    const args=new URLSearchParams(req.postData());
+    assert.equal(args.get('action'),'save');
+    batteryOn=args.get('batteryEnabled')==='1';
+   }
+   return r.fulfill({json:{ok:true,enabled:batteryOn,sensorOk:batteryOn,voltage:batteryOn?4:null,revision:1,calibration:1,lowVoltage:3.3,chargingDetection:true}});
+  }
+  if(url.pathname==='/api/sensors/assign'){
+   binds++;
+   const args=new URLSearchParams(req.postData());
+   assert.equal(args.get('action'),'bind');
+   assert.equal(args.get('rom'),'1234');
+   if(binds===1)return r.fulfill({status:409,json:{code:'conversion_busy'}});
+   return r.fulfill({status:409,json:{error:'Датчик отключён'}});
   }
   if(url.pathname==='/api/signals'){
     if(req.method()==='POST'){
@@ -37,7 +62,7 @@ const {chromium}=require('playwright');
        config=Number(params.get('value'));
       }
     }
-    return r.fulfill({json:{audio:true,config,options}});
+    return r.fulfill({json:{audio:true,audioStatus:1,config,options}});
   }
   return r.fulfill({json:{}});
  });
@@ -45,6 +70,7 @@ const {chromium}=require('playwright');
  await page.evaluate(()=>document.getElementById('soundSettingsLink').click());
  await page.waitForSelector('#cydControls:enabled');
 
+ assert.equal(await page.textContent('#cydAudioStatus'),'ЦАП готов');
  assert(await page.isVisible('#deviceTune0'));
  assert.equal(await page.locator('.soundSlot:visible').count(),1);
  assert.equal(await page.locator('#deviceTune0 option').count(),16);
@@ -178,6 +204,28 @@ const {chromium}=require('playwright');
  assert.equal(rotation,3);
  await page.evaluate(()=>{const q=document.getElementById('guideSearch29');q.value='Диагностика, обслуживание';q.oninput()});
  assert.equal(await page.locator('#guideGrid .guide-card:not([hidden]) .guide-chapter[open] .guide-num').first().textContent(),'21');
+ await page.evaluate(()=>changeSensor('bind','1','1234'));
+ assert.equal(binds,2);
+ assert.equal(await page.textContent('#assignNotice'),'Датчик отключён');
+ await page.evaluate(()=>loadBatterySettings(true));
+ assert.equal(await page.inputValue('#batteryEnabled'),'1');
+ await page.evaluate(()=>{
+   const el=document.getElementById('batteryEnabled');
+   el.value='0';el.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ assert(await page.isDisabled('#batteryCalibration'));
+ await page.evaluate(()=>writeBatterySettings('save'));
+ assert.equal(batteryOn,false);
+ assert.equal(await page.textContent('#batSettingState'),'Контроль АКБ выключен');
+ assert(await page.isDisabled('#batteryAuto'));
+ const alarmLevels=await page.evaluate(()=>['СТАРЫЕ ДАННЫЕ','ВНИМАНИЕ','АВАРИЯ','ОШИБКА ЧТЕНИЯ'].map(state=>
+    sensorAlertState({monitored:true,found:true,readOk:false,stale:true,state})));
+ assert.deepEqual(alarmLevels,[0,1,2,3]);
+ await page.evaluate(()=>document.getElementById('cydCheckpoint').click());
+ await page.waitForFunction(()=>!document.getElementById('backupRestorePanel').hidden);
+ assert.match(await page.textContent('#backupPreview'),/калибровка касаний/);
+ await page.evaluate(()=>stageBackup281({schema:'full255',project:'DISTILLER PRO',device:'ff'},'old'));
+ assert.match(await page.textContent('#backupPreview'),/останутся прежними/);
  assert.deepEqual(errors,[]);
  console.log('Signals, reload, orientation and guide OK');
  } finally {await browser.close()}

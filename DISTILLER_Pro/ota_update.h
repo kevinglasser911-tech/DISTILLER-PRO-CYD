@@ -35,6 +35,55 @@ static constexpr bool otaAutoRollbackSupported116(){
   return false;
 #endif
 }
+// 0 checking, 1 pending, 2 confirmed, 3 failed, 4 no trial image.
+static void otaBootStart(){
+  if(!otaAutoRollbackSupported116()){rollbackState117=4;return;}
+  esp_ota_img_states_t state;
+  esp_err_t err=esp_ota_get_state_partition(esp_ota_get_running_partition(),&state);
+  if(err==ESP_ERR_NOT_FOUND || (err==ESP_OK && state!=ESP_OTA_IMG_PENDING_VERIFY))rollbackState117=4;
+  else rollbackState117=(err==ESP_OK)?1:0; // A failed state read cannot authorize confirmation.
+}
+static void otaBootTick(){
+  static uint32_t previous=0,retryAt=0;
+  static const uint32_t started=bootStableAt;
+  static uint8_t attempts=0;
+  const uint32_t now=millis();
+  if(rollbackState117==4){
+    if(now-bootStableAt>=30000U)bootTraceStage=0;
+    return;
+  }
+  if(rollbackState117==3||rollbackState117==2)return;
+  if(now-started>=85000U){
+    rollbackState117=3;
+    addWebEvent("OTA: нет 30 секунд стабильной работы. Проверьте питание, сеть и NVS",1);
+    return;
+  }
+  // No network client or sensor is required. An active AP or STA suffices.
+  const bool healthy=settingsStorageReady && !eepromBatch && !settingsWriteFailures &&
+                     webServerStarted && (wifiAPEnabled || homeWifiConnectedNow());
+  if(!healthy || now-(previous?previous:bootStableAt)>5000U)bootStableAt=now;
+  previous=now;
+  if(now-bootStableAt<30000U || (attempts && now-retryAt<5000U))return;
+  retryAt=now;
+  otaBootStart();
+  if(rollbackState117==4){bootTraceStage=0;return;}
+  if(rollbackState117==1 && esp_ota_mark_app_valid_cancel_rollback()==ESP_OK){
+    rollbackState117=2;bootTraceStage=0;
+    addWebEvent("OTA: запуск новой прошивки подтверждён",0);
+  }else if(++attempts>=3){
+    rollbackState117=3;
+    addWebEvent("OTA: запуск не подтверждён. Проверьте плату",1);
+  }
+}
+// Independent preflight sample. USB and invalid ADC readings are unknown,
+// never evidence of a good battery. A known critical level blocks writing.
+static int otaPower(){
+  if(!batteryEnabled())return -1;
+  if(batteryCritical())return 0;
+  float v=readBatteryAdcAverage()*BATTERY_ADC_SCALE*batteryCfg.calibration;
+  if(!isfinite(v)||v<2.5f||v>4.5f)return -1;
+  return v>batteryCriticalVoltage()?1:0;
+}
 static OtaMarkerScan otaScan;
 static uint8_t otaHeader[36];static size_t otaHeaderUsed=0;
 static size_t otaCapacity(){
@@ -42,7 +91,7 @@ static size_t otaCapacity(){
   return part && part!=esp_ota_get_running_partition()?part->size:0;
 }
 static bool otaIdle(){
-  return !recoveryOnly && !cydCal.active && settingsStorageReady && !batteryCritical() && !onlineOtaBusy && cfg.processMode==0 && !tgBusy && !wifiTrial && !webWifiScanStarted && !apPendingAction && !otaRebootAt;
+  return (rollbackState117==2||rollbackState117==4) && !recoveryOnly && !cydCal.active && settingsStorageReady && !batteryCritical() && !onlineOtaBusy && cfg.processMode==0 && !tgBusy && !wifiTrial && !webWifiScanStarted && !apPendingAction && !otaRebootAt;
 }
 static void otaFail(int code,const char* msg){
   if(otaStarted)Update.abort();
@@ -74,6 +123,7 @@ static void otaUpload(){
     tgCloseSession(); // otaIdle() ruled out an active Telegram worker.
     haPause116.store(true);
     if(!recoveryOnly&&(eepromBatch||(EEPROM.dirty()&&!persistEeprom()))){otaFail(500,"Ошибка записи настроек во Flash. Обновление остановлено");return;}
+    if(otaPower()==0){otaFail(409,"Критически низкое питание");return;}
     if(!Update.begin(otaExpected,U_FLASH)){otaFail(500,"Не удалось выделить ресурсы или начать запись Flash. Проверьте RAM и раздел OTA");return;}
     otaStarted=true;
     if(otaShaActive131 && !Update.setSHA256(otaExpectedSha131)){
@@ -104,8 +154,10 @@ static void otaUpload(){
 static void otaRoutes(){
   webServer.on("/api/ota",HTTP_GET,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/ota");
     const bool idle=otaIdle();const uint8_t owner=network117.owner();const bool fresh=webServer.arg("prepare")=="1"&&idle&&owner==NET_NONE117;
-    String j;j.reserve(384);j=F("{\"capacity\":");j+=String(otaCapacity());j+=",\"autoRollbackSupported\":";j+=otaAutoRollbackSupported116()?"true":"false";j+=",\"idle\":";j+=idle?"true":"false";j+=",\"version\":\"";j+=DISTILLER_FIRMWARE_VERSION;j+=F("\",\"marker\":\"");j+=otaVersionMarker271;j+=F("\",\"powerOk\":");j+=!batteryCritical()?"true":"false";
-    j+=F(",\"powerFresh\":");if(fresh)j+=!batteryCritical()?"true":"false";else j+=F("null");
+    const int power=fresh?otaPower():(batteryCritical()?0:batterySensorOk?1:-1);
+    String j;j.reserve(480);j=F("{\"capacity\":");j+=String(otaCapacity());j+=",\"autoRollbackSupported\":";j+=otaAutoRollbackSupported116()?"true":"false";j+=",\"idle\":";j+=idle?"true":"false";j+=",\"version\":\"";j+=DISTILLER_FIRMWARE_VERSION;j+=F("\",\"marker\":\"");j+=otaVersionMarker271;j+=F("\",\"powerOk\":");j+=power<0?"null":power?"true":"false";
+    j+=F(",\"powerFresh\":");j+=fresh&&power>=0?"true":"null";
+    j+=F(",\"bootState\":");j+=String(rollbackState117);
     j+=F(",\"networkOwner\":");j+=String(owner);j+=F(",\"storageReady\":");j+=(recoveryOnly||(settingsStorageReady&&!eepromBatch))?"true":"false";
     j+=F(",\"heapFree\":");j+=String(ESP.getFreeHeap());j+=F(",\"maxFreeBlock\":");j+=String(ESP.getMaxAllocHeap());j+=F(",\"recovery\":");j+=recoveryOnly?"true":"false";
     j+=F(",\"bootId\":");j+=String(eventBoot);j+="}";
@@ -114,7 +166,11 @@ static void otaRoutes(){
   webServer.on("/api/ota",HTTP_POST,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/ota");
     if(!otaRequestOk())otaFail(403,"Откройте штатную веб-панель для обновления");
     else if(otaStarted && otaComplete && otaIdle() && (!otaShaActive131||otaVerified131)){
-      if(Update.end(false)){addWebEvent(otaVerified131?"OTA: SHA-256 проверена, перезапуск":"OTA: прошивка записана, перезапуск",0);otaClearDigest131();otaStarted=false;otaHttpCode=200;otaMessage="Обновление записано. Перезагрузка";otaRebootAt=millis()+1200UL;}
+      if(otaPower()==0)otaFail(409,"Критически низкое питание");
+      else if(!otaCheckpoint281())otaFail(500,"Не удалось проверить копию настроек. Проверьте NVS");
+      else if(historyMounted && ((historyCount&&!historySave())||!archiveSave256()))
+        otaFail(500,"Ошибка сохранения истории перед OTA");
+      else if(Update.end(false)){addWebEvent(otaVerified131?"OTA: SHA-256 проверена, перезапуск":"OTA: прошивка записана, перезапуск",0);otaClearDigest131();otaStarted=false;otaHttpCode=200;otaMessage="Обновление записано. Перезагрузка";otaRebootAt=millis()+1200UL;}
       else otaFail(500,"Образ отклонён или ошибка проверки Flash");
     }else if(otaStarted)otaFail(409,"Загрузка не завершена или контроллер занят");
     else if(!otaSeen)otaFail(400,"Файл не получен");

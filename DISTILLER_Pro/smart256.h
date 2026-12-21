@@ -8,20 +8,20 @@ static void smartTick256(){
  if(!ntp&&homeWifiConnectedNow()){configTime(0,0,"pool.ntp.org","time.nist.gov");ntp=true;}
  smartMode107=cfg.processMode;bool modeChanged=lastMode!=smartMode107;lastMode=smartMode107;
  const bool newSample=lastSample!=sensorSampleSeq110;lastSample=sensorSampleSeq110;const bool configChanged=lastRevision!=settingsRevision;lastRevision=settingsRevision;
- bool ready=false,all=true;
+
  for(uint8_t i=0;i<3;i++){
   smartFlags107[i]=0;smartBad107[i]=smartEpisodes107[i]=smartJumps107[i]=0;
-  if(!channelMonitored(i)||sensorStarting(i)){smartState[i]=channelMonitored(i)?3:0;smartRate[i]=NAN;base[i]=NAN;monitor[i].reset();previous[i]=0;if(channelMonitored(i)){ready=true;all=false;}continue;}
-  ready=true;float v=channelTemperature(i);bool valid=channelFound(i)&&channelReadOk(i)&&validTemperature(v);
+  if(!channelMonitored(i)||sensorStarting(i)){smartState[i]=channelMonitored(i)?3:0;smartRate[i]=NAN;base[i]=NAN;monitor[i].reset();previous[i]=0;continue;}
+  float v=channelTemperature(i);bool valid=channelFound(i)&&channelReadOk(i)&&validTemperature(v);
   if(modeChanged||configChanged){monitor[i].reset();base[i]=NAN;smartRate[i]=NAN;previous[i]=0;}
   if(newSample)monitor[i].tick(now,sensorSampleValid110[i],sensorSampleRaw110[i]);
   smartBad107[i]=monitor[i].bad();smartEpisodes107[i]=monitor[i].episodes();smartJumps107[i]=monitor[i].jumps();
-  if(!valid){smartState[i]=1;smartRate[i]=NAN;base[i]=NAN;all=false;continue;}
+  if(!valid){smartState[i]=1;smartRate[i]=NAN;base[i]=NAN;continue;}
   smartState[i]=2;
   if(!isfinite(base[i])){base[i]=v;baseAt[i]=now;smartRate[i]=NAN;}
   else if(now-baseAt[i]>=30000UL){smartRate[i]=(v-base[i])*60000.0f/(now-baseAt[i]);base[i]=v;baseAt[i]=now;}
  }
- smartReady=ready&&all;
+
  for(uint8_t i=0;i<3;i++){
   if(smartState[i]!=2)continue;
   uint8_t flags=0;if(smartEpisodes107[i]>=3)flags|=1;if(smartJumps107[i]>=2)flags|=2;

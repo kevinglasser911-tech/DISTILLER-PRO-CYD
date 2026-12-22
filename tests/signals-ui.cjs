@@ -7,7 +7,7 @@ const {chromium}=require('playwright');
  const page=await browser.newPage({viewport:{width:390,height:860}});
  page.setDefaultTimeout(4000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- let rotation=1, binds=0, batteryOn=true;
+ let case19=15,caseTests=0,rotation=1, binds=0, batteryOn=true;
  let options=256;
  let config=109+176*2**10+313*2**20+506*2**30+803*2**40;
  const actions=[];
@@ -49,6 +49,15 @@ const {chromium}=require('playwright');
    if(binds===1)return r.fulfill({status:409,json:{code:'conversion_busy'}});
    return r.fulfill({status:409,json:{error:'Датчик отключён'}});
   }
+  if(url.pathname==='/api/case'){
+   assert.equal(req.method(),'POST');
+   assert.equal(req.headers()['x-requested-with'],'MoonshineMonitor');
+   const params=new URLSearchParams(req.postData());
+   assert.equal(Number(params.get('base')),case19);
+   if(params.get('action')==='test')caseTests++;
+   if(params.get('action')==='save')case19=Number(params.get('value'));
+   return r.fulfill({json:{case19}});
+  }
   if(url.pathname==='/api/signals'){
     if(req.method()==='POST'){
       assert.equal(req.headers()['x-requested-with'],'MoonshineMonitor');
@@ -62,7 +71,7 @@ const {chromium}=require('playwright');
        config=Number(params.get('value'));
       }
     }
-    return r.fulfill({json:{audio:true,audioStatus:1,config,options}});
+    return r.fulfill({json:{audio:true,audioStatus:1,config,options,case19}});
   }
   return r.fulfill({json:{}});
  });
@@ -125,6 +134,23 @@ const {chromium}=require('playwright');
  await page.click('[data-led="2"]');
  assert(await page.isChecked('[data-bit="128"]'));
  await page.click('[data-led="1"]');
+ assert(await page.isVisible('#caseBox'));
+ assert(await page.isHidden('#caseOptions'));
+ await page.selectOption('#caseMode',{index:2});
+ assert(await page.isVisible('#caseView'));
+ await page.fill('#casePower','21');
+ assert.equal(await page.textContent('#casePct'),'21%');
+ assert(await page.locator('#caseBox').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ if(process.env.CASE_SHOT){
+   await page.locator('#caseBox').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+   await page.locator('#caseBox').screenshot({path:process.env.CASE_SHOT});
+ }
+ await page.click('#caseTest');
+ await page.waitForFunction(()=>document.querySelector('#caseResult').textContent.includes('Старт'));
+ assert.equal(case19,15);assert.equal(caseTests,1);
+ await page.click('#caseApply');
+ await page.waitForFunction(()=>document.querySelector('#caseResult').textContent.includes('сохранена'));
+ assert.equal(case19,533);
  if(process.env.CYD_SHOTS)await page.locator('#ledPane').screenshot({path:'../led16.png'});
  await page.click('#ledPane details:last-of-type summary');
  await page.selectOption('#cydColor',{index:1});  await page.click('#cydShow');
@@ -230,3 +256,5 @@ const {chromium}=require('playwright');
  console.log('Signals, reload, orientation and guide OK');
  } finally {await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});
+
+

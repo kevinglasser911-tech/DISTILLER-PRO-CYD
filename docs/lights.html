@@ -1,0 +1,67 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CYD · 7 WS2812B</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;margin:auto;max-width:460px;padding:24px 12px;background:#09131d;color:#eef6ff;font:16px/1.45 system-ui}h1{font-size:23px;margin:6px 0}p{color:#aac1d2}small{color:#46dfcd;letter-spacing:2px}#caseBox{background:#15202e}button,select{font:inherit;padding:12px;width:100%;margin:8px 0;border-radius:10px;background:#23374b;border:1px solid #456076;color:white}button{background:#46dfcd;color:#09131d;font-weight:bold;cursor:pointer}input{accent-color:#46dfcd}#caseApply{display:none}
+</style><small>DISTILLER PRO · CYD19</small><h1>Семь огней корпуса</h1><p>Демо без подключения к плате. Цвета трёх зон для примера. Настройки не сохраняются.</p><select hidden id="ledOk"><option>Зелёный</option></select><div id="caseBox" hidden>
+<style>
+#caseBox{margin:0 0 18px;padding:14px;border:1px solid #71869566;border-radius:16px}
+#caseBox[hidden],#caseOptions[hidden]{display:none!important}
+#caseBox canvas{display:block;width:100%;max-width:380px;margin:6px auto 14px;border-radius:14px;background:#0b1521}
+#caseBox input{width:100%;margin:12px 0}
+#caseBox .btn{width:100%;margin:4px 0}
+#caseBox .notice{font-size:13px;margin:6px 0 10px}
+#caseBox output{float:right}
+</style>
+<label>Подсветка корпуса<select id="caseMode">
+<option>Встроенный RGB</option><option>7 LED · общий цвет</option><option>7 LED · три датчика</option><option>7 LED · морская волна</option><option>Выключить свет</option>
+</select></label>
+<div id="caseOptions" hidden>
+<canvas id="caseView" width="640" height="320" aria-label="Семь светодиодов, от нижнего левого по часовой стрелке"></canvas>
+<label>Яркость <output id="casePct"></output><input type="range" id="casePower" min="1" max="40" step="1"></label>
+<p class="notice" id="caseHint"></p>
+<button type="button" class="btn" id="caseTest">Проверить цепочку 1 → 7</button>
+</div>
+<button type="button" class="btn primary" id="caseApply">Сохранить подсветку</button>
+<p role="status" class="notice" id="caseResult"></p>
+</div>
+
+<script>const $=id=>document.getElementById(id);let caseBase=null,caseBusy=false,caseUntil=0,caseTimer=0;
+const caseValue=()=>256*$('caseMode').selectedIndex+Number($('casePower').value);
+function paintCase(){
+ clearTimeout(caseTimer);
+ const m=$('caseMode').selectedIndex,canvas=$('caseView'),power=Number($('casePower').value);
+ $('caseOptions').hidden=m===0||m===4;
+ $('casePct').textContent=power+'%';
+ $('caseApply').disabled=caseBusy||caseBase===null||caseValue()===caseBase;
+ $('caseHint').textContent=m===2?'Слева — канал 1, сверху — 2, справа — 3. При тревоге светится проблемная зона.':m===3?'Волна идёт от краёв к центру. Тревога прерывает эффект.':'Все семь повторяют сигналы встроенного RGB.';
+ if(!canvas.getClientRects().length)return;
+ const ctx=canvas.getContext('2d'),t=performance.now(),test=t<caseUntil;
+ ctx.clearRect(0,0,640,320);
+ ctx.fillStyle='#192e40';ctx.fillRect(112,92,416,188);
+ ctx.textAlign='center';ctx.font='bold 24px sans-serif';ctx.fillStyle='#f0f7ff';
+ ctx.fillText(test?'ПРОВЕРКА ЦЕПОЧКИ':'ПРЕДПРОСМОТР',320,173);
+ ctx.font='21px sans-serif';ctx.fillStyle='#aac1d2';
+ ctx.fillText(test?'LED '+(7-Math.floor((caseUntil-t)/450))+' / 7':m===2?'Канал 1   •   2   •   3':m===3?'Морская волна':'Общий цвет',320,216);
+ const colors=['#25ef8d','#50a1ff','#22ede1','#cd78ff','#fff','#ffd035','#ff473e'];
+ const normal=colors[$('ledOk').selectedIndex]||colors[0];
+ [[54,248],[54,126],[175,43],[320,43],[465,43],[586,126],[586,248]].forEach(([x,y],i)=>{
+  let p=(Math.floor(t/8)+Math.abs(i-3)*42)%256;
+  let c=test?(i===6-Math.floor((caseUntil-t)/450)?'#4cfff0':'#354152'):m===3?'#1cebd0':m===2?(i<2?'#51e490':i<5?'#ffbf35':'#ff5858'):normal;
+  ctx.save();ctx.globalAlpha=test?1:.32+.68*power/40*(m===3?(20+Math.abs(128-p))/148:1);
+  ctx.shadowColor=c;ctx.shadowBlur=28;ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,22,0,Math.PI*2);ctx.fill();ctx.restore();
+  ctx.fillStyle='#09131d';ctx.font='bold 23px sans-serif';ctx.fillText(String(i+1),x,y+8);
+ });
+ if(m===3||test)caseTimer=setTimeout(paintCase,70);
+}
+function caseLoad(v){
+ if(!Number.isInteger(v))return;
+ $('caseBox').hidden=false;
+ if(caseBase===null||caseValue()===caseBase){
+  caseBase=v;$('caseMode').selectedIndex=v>>8;$('casePower').value=v&255;
+ }
+ paintCase();
+}
+$('caseTest').onclick=()=>{caseUntil=performance.now()+3150;paintCase()};
+$('caseMode').onchange=()=>{caseUntil=0;paintCase()};
+$('casePower').oninput=paintCase;
+caseLoad(2*256+20);
+</script></html>

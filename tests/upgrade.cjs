@@ -24,4 +24,4 @@ async function test(n){
  assert.equal((await ctx.inspectOtaFile()).version,manifest.version);
  console.log(installed,'accepts',manifest.version);
 }
-(async()=>{for(let n=8;n<=17;n++)await test(n)})().catch(err=>{console.error(err);process.exitCode=1;});
+(async()=>{for(let n=8;n<=18;n++)await test(n)})().catch(err=>{console.error(err);process.exitCode=1;});

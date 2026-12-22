@@ -3,7 +3,9 @@
 #include "CydPcm.h"
 #include "CydPcmDecoder.h"
 // Bits 0 and 1 retain the CYD4 RGB and alarm choices.
+#include "CaseLight.h"
 struct CydSignals {
+  CaseLight enclosure;
   enum : uint8_t { STATUS=1, ALARM=2, CLICK=4, SAVED=8, WARN=16, FLASH=32, SUCCESS=64, EVENTS=128 };
   uint8_t flags=STATUS|CLICK|SAVED|FLASH|SUCCESS, previous=255,mask=255;
   uint8_t palette=0;
@@ -71,6 +73,7 @@ struct CydSignals {
       }
       p.end();
     }
+    enclosure.begin();
     startAudio();
   }
   static uint16_t soundAt(uint64_t value,int i){
@@ -319,11 +322,12 @@ struct CydSignals {
     return elapsed>=(mode==3?3000:mode==4?15000:mode==5?30000:mode==6?60000:300000);
   }
   void sendState(){
-    String state=String("{\"config\":")+String(config())+",\"options\":"+String(options)+",\"audio\":"+(player?"true":"false")+",\"audioStatus\":"+String(audioStatus.load())+"}";
+    String state=String("{\"case19\":")+String(enclosure.setting)+",\"config\":"+String(config())+",\"options\":"+String(options)+",\"audio\":"+(player?"true":"false")+",\"audioStatus\":"+String(audioStatus.load())+"}";
     webServer.sendHeader("Cache-Control","no-store");
     webServer.send(200,"application/json",state);
   }
   void routes(){
+    enclosure.route();
     webServer.on("/api/signals",HTTP_GET,[this](){sendState();});
     webServer.on("/api/signals",HTTP_POST,[this](){
       if(!requireUiRequest())return;
@@ -399,7 +403,10 @@ struct CydSignals {
     if(effect==TEST_RGB)light=preview==6?(age<1500?1U<<(age/500):0):lamp(preview,age, testOptions,testPalette);
     if(effect==PRESS && (flags&FLASH) && age<(((options>>25)&3)?450:85))light=lamp(4,age,options,palette);
     if(effect==ACCEPT && (flags&SUCCESS) && age<(((options>>27)&3)?450:270))light=lamp(5,age,options,palette);
-    rgb(light);
+    rgb((enclosure.setting>>8)==0?light:0);
+    const bool fx=effect==TEST_RGB||(effect==PRESS&&(flags&FLASH)&&age<(((options>>25)&3)?450:85))||
+      (effect==ACCEPT&&(flags&SUCCESS)&&age<(((options>>27)&3)?450:270));
+    enclosure.frame(now,level,light,fx,flags&STATUS,flags&EVENTS);
     bool enabled=level==2?(flags&ALARM):level==1&&(flags&WARN);
     if(enabled){
       int mode=(options>>(level==2?7:4))&7;
@@ -538,3 +545,4 @@ struct CydSignals {
   }
 };
 static CydSignals cydSignals;
+

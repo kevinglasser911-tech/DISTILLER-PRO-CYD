@@ -7,6 +7,8 @@ const {chromium}=require('playwright');
  const page=await browser.newPage({viewport:{width:390,height:860}});
  page.setDefaultTimeout(4000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ let case20=fs.readFileSync('DISTILLER_Pro/web_source.html','utf8').match(/const caseDefault='([a-f0-9]+)'/)[1];
+ const zoneTests=[];
  let case19=15,caseTests=0,rotation=1, binds=0, batteryOn=true;
  let options=256;
  let config=109+176*2**10+313*2**20+506*2**30+803*2**40;
@@ -14,7 +16,7 @@ const {chromium}=require('playwright');
  await page.route('**/*',async r=>{
   const req=r.request(),url=new URL(req.url());
   if(url.pathname==='/panel')return r.fulfill({contentType:'text/html',body:fs.readFileSync('DISTILLER_Pro/web_source.html')});
-  if(url.pathname==='/api/personalization')return r.fulfill({json:{title:'DISTILLER PRO',subtitle:'',build:'CYD18',version:'1.1.36',theme:0}});
+  if(url.pathname==='/api/personalization')return r.fulfill({json:{title:'DISTILLER PRO',subtitle:'',build:'CYD20',version:'1.1.36',theme:0}});
   if(url.pathname==='/api/display')return r.fulfill({json:{revision:1}});
   if(url.pathname==='/api/display/hardware'){
     if(req.method()==='POST'){
@@ -25,12 +27,15 @@ const {chromium}=require('playwright');
     return r.fulfill({json:{ok:true,rotation}});
   }
   if(url.pathname==='/api/backup/checkpoint'){
-   return r.fulfill({json:{ok:true,device:'ff',appearance:'',extra:'00',cyd18:'ab'.repeat(80)}});
+   return r.fulfill({json:{ok:true,device:'ff',appearance:'',extra:'00',cyd18:'ab'.repeat(80),case20:'cd'.repeat(176)}});
   }
   if(url.pathname==='/api/backup/restore'){
    const fields=new URLSearchParams(req.postData());
    assert.equal(fields.get('confirm'),'CHECK_PRIVATE');
-   if(fields.has('cyd18'))assert.equal(fields.get('cyd18'),'ab'.repeat(80));
+   if(fields.has('cyd18')){
+     assert.equal(fields.get('cyd18'),'ab'.repeat(80));
+     assert.equal(fields.get('case20'),'cd'.repeat(176));
+   }
    return r.fulfill({json:{ok:true,all:true,telegram:true,mqtt:true,touchMask:fields.has('cyd18')?2:0}});
   }
   if(url.pathname==='/api/battery'){
@@ -54,9 +59,14 @@ const {chromium}=require('playwright');
    assert.equal(req.headers()['x-requested-with'],'MoonshineMonitor');
    const params=new URLSearchParams(req.postData());
    assert.equal(Number(params.get('base')),case19);
+   assert.equal(params.get('original'),case20);
+   assert.match(params.get('profile'),/^[a-f0-9]{340}$/);
+   assert.match(params.get('zone'),/^[0-2]$/);
+   if(params.get('action')==='preview')zoneTests.push([params.get('event'),params.get('zone')]);
    if(params.get('action')==='test')caseTests++;
+   if(params.get('action')==='save')case20=params.get('profile');
    if(params.get('action')==='save')case19=Number(params.get('value'));
-   return r.fulfill({json:{case19}});
+   return r.fulfill({json:{case19,case20}});
   }
   if(url.pathname==='/api/signals'){
     if(req.method()==='POST'){
@@ -71,7 +81,7 @@ const {chromium}=require('playwright');
        config=Number(params.get('value'));
       }
     }
-    return r.fulfill({json:{audio:true,audioStatus:1,config,options,case19}});
+    return r.fulfill({json:{audio:true,audioStatus:1,config,options,case19,case20}});
   }
   return r.fulfill({json:{}});
  });
@@ -145,14 +155,43 @@ const {chromium}=require('playwright');
    await page.locator('#caseBox').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
    await page.locator('#caseBox').screenshot({path:process.env.CASE_SHOT});
  }
+ await page.selectOption('#caseEvent','18');
+ assert(await page.isHidden('#caseTiming'));
+ assert.equal(await page.inputValue('#caseColor'),'#ff0000');
+ for(let i=0;i<3;i++){
+   await page.selectOption('#caseZone',{index:i});
+   await page.click('#casePreview');
+   await page.waitForSelector('#casePreview:enabled');
+ }
+ assert.deepEqual(zoneTests,[['18','0'],['18','1'],['18','2']]);
+ await page.click('#caseStop');
+ await page.waitForSelector('#casePreview:enabled');
+ await page.selectOption('#caseEvent','1');
+ await page.selectOption('#caseHold','10');
+ await page.selectOption('#casePause','6');
+ await page.click('#caseHours summary');
+ await page.check('#caseNight');
+ await page.fill('#caseFrom','23:05');
+ await page.fill('#caseTo','23:05');
+ assert(await page.isDisabled('#caseApply'));
+ await page.fill('#caseTo','06:45');
+ await page.click('#caseHardware summary');
+ await page.check('#caseReverse');
  await page.click('#caseTest');
  await page.waitForFunction(()=>document.querySelector('#caseResult').textContent.includes('Старт'));
  assert.equal(case19,15);assert.equal(caseTests,1);
  await page.click('#caseApply');
  await page.waitForFunction(()=>document.querySelector('#caseResult').textContent.includes('сохранена'));
  assert.equal(case19,533);
+ const b20=Buffer.from(case20,'hex');
+ assert.deepEqual([...b20.slice(0,8)],[20,2,21,11,23,5,6,45]);
+ assert.deepEqual([...b20.slice(24,26)],[10,6]);
+ await page.selectOption('#caseMode',{index:0});
+ await page.click('#caseApply');
+ await page.waitForFunction(()=>document.querySelector('#caseResult').textContent.includes('сохранена'));
+ assert.equal(case19,21);
  if(process.env.CYD_SHOTS)await page.locator('#ledPane').screenshot({path:'../led16.png'});
- await page.click('#ledPane details:last-of-type summary');
+ await page.click('#caseLegacy details:last-of-type summary');
  await page.selectOption('#cydColor',{index:1});  await page.click('#cydShow');
  await page.click('#cydSave');
  await page.waitForSelector('#cydControls:enabled');
@@ -186,7 +225,7 @@ const {chromium}=require('playwright');
  assert.equal(await page.textContent('#cydResult'),'Обновить');
  await page.click('#cydReload');
  await page.waitForSelector('#cydControls:enabled');
- assert.equal(await page.locator('#boardSignals input:checked').count(),1);
+ assert.equal(await page.locator('#boardSignals input[data-bit]:checked').count(),1);
  assert.equal(await page.evaluate(()=>localStorage.getItem('cydVolume.alarm')),'41');
  await page.evaluate(()=>showSetting(12));
  assert(await page.isVisible('#tftHardware113'));
@@ -250,11 +289,11 @@ const {chromium}=require('playwright');
  await page.evaluate(()=>document.getElementById('cydCheckpoint').click());
  await page.waitForFunction(()=>!document.getElementById('backupRestorePanel').hidden);
  assert.match(await page.textContent('#backupPreview'),/калибровка касаний/);
+ assert.match(await page.textContent('#backupPreview'),/Профиль WS2812B/);
+ await assert.rejects(page.evaluate(()=>stageBackup281({schema:'full255',project:'DISTILLER PRO',device:'ff',cyd18:'ab'.repeat(80),case20:'cd'},'broken')),/Неверные данные подсветки/);
  await page.evaluate(()=>stageBackup281({schema:'full255',project:'DISTILLER PRO',device:'ff'},'old'));
  assert.match(await page.textContent('#backupPreview'),/останутся прежними/);
  assert.deepEqual(errors,[]);
  console.log('Signals, reload, orientation and guide OK');
  } finally {await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});
-
-

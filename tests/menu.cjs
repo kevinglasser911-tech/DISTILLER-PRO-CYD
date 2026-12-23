@@ -52,7 +52,7 @@ const helpers=sig.slice(sig.indexOf('  static uint8_t flashColor'),sig.indexOf('
  .replace(/static (?:uint8_t|int|bool) /g,'function ')
  .replace(/(?:uint8_t|uint16_t|uint32_t) /g,'')
  .replace(/int (\w+)=/g,'let $1=').replaceAll('int ','');
-const pattern='const enclosure={setting:15,frame(){}},rgb=()=>{};'+sig.slice(sig.indexOf('    if(age>=3200'),sig.indexOf('    alertPlaying=enabled'))
+const pattern='const enclosure={onboard:x=>x,frame(){}},rgb=()=>{};'+sig.slice(sig.indexOf('    if(age>=3200'),sig.indexOf('    alertPlaying=enabled'))
  .replace('const bool fx=', 'bool fx=')
  .replace(/bool valid=false;[^]*?valid=true;/,'').replace(/uint8_t|bool|int /g,'let ')
  .replace('1U<<(age/500)','1<<Math.floor(age/500)').replace('rgb(light);','');

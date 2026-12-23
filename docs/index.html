@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Прошивка CYD19 · DISTILLER PRO</title>
+  <title>Прошивка CYD20 · DISTILLER PRO</title>
   <meta name="description" content="Обновление DISTILLER PRO по Wi-Fi и установка с нуля через USB на ESP32-2432S028R.">
   <meta property="og:image" content="https://kevinglasser911-tech.github.io/DISTILLER-PRO-CYD/cover.png">
   <link rel="stylesheet" href="portal.css?v=17.2">
@@ -14,7 +14,7 @@
   <a href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD">GitHub ↗</a>
 </header>
 <main>
-  <h1>Прошивка <span>CYD19</span></h1>
+  <h1>Прошивка <span>CYD20</span></h1>
   <p class="board">ESP32-2432S028R · 2 USB · ST7789 · XPT2046 · 4 МБ</p>
   <section aria-label="Установка">
     <nav aria-label="Способ установки">
@@ -22,10 +22,10 @@
       <a href="#usb">Установить с нуля</a>
     </nav>
     <div id="update" class="pane">
-      <h2>По Wi-Fi <small>CYD8–18</small></h2>
+      <h2>По Wi-Fi <small>CYD8–19</small></h2>
       <p>Скачайте файл. В веб-панели платы <code>/panel</code> откройте <strong>Настройки → Обновление</strong> и выберите этот файл. После перезапуска оставьте питание включённым и дождитесь подтверждения запуска.</p>
-      <a class="primary" href="install/DISTILLER-CYD19.app.bin" download>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> Скачать app.bin <span>1,85 МБ</span>
+      <a class="primary" href="install/DISTILLER-CYD20.app.bin" download>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> Скачать app.bin <span>1,87 МБ</span>
       </a>
       <details>
         <summary>У меня CYD1–7</summary>
@@ -37,13 +37,13 @@
       <p>Подключите плату кабелем передачи данных. Откройте страницу в Chrome или Edge на компьютере.</p>
       <label><input id="erase" type="checkbox" autocomplete="off"><span>Понимаю, что настройки, история и калибровка будут стёрты.</span></label>
       <esp-web-install-button manifest="install/manifest.json">
-        <button class="primary" slot="activate" id="flash" disabled>Установить CYD19</button>
+        <button class="primary" slot="activate" id="flash" disabled>Установить CYD20</button>
         <span slot="unsupported" hidden></span>
       </esp-web-install-button>
       <p id="info" role="status">Загрузка установщика…</p>
       <details><summary>Нет связи или нужна ручная запись?</summary>
         <p>Зажмите BOOT, нажмите и отпустите RST, затем отпустите BOOT. Повторите подключение.</p>
-        <p>Для ручной установки в <a href="https://espressif.github.io/esptool-js/">ESP Tool ↗</a> укажите <a href="install/DISTILLER-CYD19.factory.bin" download>factory.bin</a> и адрес <code>0x0</code>. Все данные будут стёрты.</p>
+        <p>Для ручной установки в <a href="https://espressif.github.io/esptool-js/">ESP Tool ↗</a> укажите <a href="install/DISTILLER-CYD20.factory.bin" download>factory.bin</a> и адрес <code>0x0</code>. Все данные будут стёрты.</p>
       </details>
     </div>
   </section>
@@ -51,6 +51,7 @@
   <footer>
     <a id="start" href="https://github.com/kevinglasser911-tech/DISTILLER-PRO-CYD/blob/main/START_RU.txt">Руководство</a>
     <a id="wiring" href="cyd-wiring.png">Схема</a>
+    <a href="lights.html">Подсветка</a>
     <a href="sounds.html">Звуки</a>
     <a href="install/SHA256SUMS.txt">SHA-256</a>
   </footer>

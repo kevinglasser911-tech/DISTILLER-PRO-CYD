@@ -136,7 +136,7 @@ static void otaUpload(){
     size_t pos=0;otaScan.feed(u.buf,u.currentSize);
     if(otaHeaderUsed<sizeof(otaHeader)){while(pos<u.currentSize&&otaHeaderUsed<sizeof(otaHeader))otaHeader[otaHeaderUsed++]=u.buf[pos++];if(otaHeaderUsed==sizeof(otaHeader)){if(!otaAppHeader(otaHeader,sizeof(otaHeader))){otaFail(400,"Нужен образ приложения ESP32 CYD, не bootloader или merged BIN");return;}if(Update.write(otaHeader,sizeof(otaHeader))!=sizeof(otaHeader)){otaFail(500,"Ошибка записи заголовка");return;}}}
     if(pos<u.currentSize&&Update.write(u.buf+pos,u.currentSize-pos)!=u.currentSize-pos){otaFail(500,"Ошибка записи Flash");return;}
-    otaWritten+=u.currentSize;yield();
+    otaWritten+=u.currentSize;cydSignals.enclosure.uploadTick();yield();
   }else if(u.status==UPLOAD_FILE_END && otaStarted){
     if(otaWritten!=otaExpected||u.totalSize!=otaExpected){otaFail(400,"Файл получен не полностью");return;}
     if(!otaScan.result()[0]){otaFail(400,"Нужен файл приложения CYD8 или новее");return;}

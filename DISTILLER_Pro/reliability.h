@@ -34,14 +34,20 @@ static void historyInit(){
   historyState119=historyMounted?"blank partition initialized":"blank initialization failed";
   if(!historyMounted)return;
  }else historyState119="mounted";
- HistoryCheckpoint a={},b={};bool va=historyInspect(0,a),vb=historyInspect(1,b);if(!va&&!vb){historyWriteFailed=LittleFS.exists(histPaths[0])||LittleFS.exists(histPaths[1]);return;}
- uint8_t slot=vb&&(!va||(int32_t)(b.seq-a.seq)>0)?1:0;HistoryCheckpoint h=slot?b:a;
- File f=LittleFS.open(histPaths[slot],"r");uint16_t restored=0;
- const uint16_t cap=h.magic==0x44504835UL?721:HISTORY_CAPACITY;
- if(!f||!ringRead121(f,sizeof(h),cap,h.head,h.count,historyData,HISTORY_CAPACITY,restored)){historyCount=0;historyWriteFailed=true;return;}
- historyCount=restored;historyHead=restored%HISTORY_CAPACITY;historySeq=h.seq;historySlot=slot;historyRestored=true;
- // No RTC: don't invent wall-clock downtime; leave a visible gap in the relative timeline.
- historyClockOffset=h.clock+300UL;
+ auto load=[](uint8_t slot,const HistoryCheckpoint& h){
+   File f=LittleFS.open(histPaths[slot],"r");
+   uint16_t restored=0;
+   const uint16_t cap=h.magic==0x44504835UL?721:HISTORY_CAPACITY;
+   if(!f || !ringRead121(f,sizeof(h),cap,h.head,h.count,historyData,HISTORY_CAPACITY,restored))return false;
+   historyCount=restored;
+   historyHead=restored%HISTORY_CAPACITY;
+   historySeq=h.seq;historySlot=slot;historyRestored=true;
+   // No RTC: leave a visible gap in the relative timeline.
+   historyClockOffset=h.clock+300UL;
+   return true;
+ };
+ restoreSlots<HistoryCheckpoint>(histPaths,historyInspect,[](const char* path){return LittleFS.exists(path);},
+                                 load,historyFallback,historyWriteFailed);
 }
 static bool historySave(){
  if(!historyMounted||!historyCount)return false;
@@ -66,6 +72,7 @@ static bool backupEnvelope281(FullBackup255& b){uint32_t crc=b.crc;b.crc=0;bool 
 static bool checkpointRead281(OtaCheckpoint281& c){if(!safeRead281("preota",&c,sizeof(c)))return false;uint32_t crc=c.crc;c.crc=0;bool ok=(~crc255(~0U,&c,sizeof(c)))==crc;c.crc=crc;return ok&&backupEnvelope281(c.data)&&c.data.chip==chipId32()&&c.appearance[384]==0&&appearanceValid257(String(c.appearance));}
 static bool syncIntegrations281(const FullBackup255& b){TgSettings t={};memcpy(&t,b.eeprom+TG_ADDR,sizeof(t));return safeWrite281("tg",&t,sizeof(t))&&safeWrite281("ha",&b.ha,sizeof(b.ha));}
 static bool checkpointExtraSave117(uint32_t baseCrc);
+struct CaseCheckpoint20 {Case20::Record lights;uint32_t baseCrc;};
 struct CydCheckpoint {CydBackup settings; uint32_t baseCrc;};
 static bool otaCheckpoint281(){
  const uint32_t started=millis();
@@ -87,6 +94,8 @@ static bool otaCheckpoint281(){
  checkpointStage119="write CYD";
  CydCheckpoint cyd={};cyd.baseCrc=expected;
  if(!cyd.settings.read() || !safeWrite281("preota-cyd",&cyd,sizeof(cyd)))return false;
+ CaseCheckpoint20 led={cydSignals.enclosure.snapshot(),expected};
+ if(!safeWrite281("preota-case",&led,sizeof(led)))return false;
  checkpointStage119="verified";return true;
 }
 static String backupHex281(const FullBackup255& b){String out;if(!out.reserve(sizeof(b)*2+1))return out;const char* hex="0123456789abcdef";const uint8_t* p=(const uint8_t*)&b;for(size_t i=0;i<sizeof(b);i++){out+=hex[p[i]>>4];out+=hex[p[i]&15];}return out;}
@@ -107,6 +116,12 @@ static void reliabilityRoutes(){
  webServer.on("/api/history/storage",HTTP_GET,[](){snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/history/storage");webServer.sendHeader("Cache-Control","no-store");String j="{\"mounted\":";j+=historyMounted?"true":"false";j+=",\"restored\":";j+=historyRestored?"true":"false";j+=",\"failed\":";j+=historyWriteFailed?"true":"false";j+=",\"archiveFailed\":";j+=archiveFailed256?"true":"false";j+=",\"checkpoints\":"+String(historySeq)+",\"writeMs\":"+String(historyWriteMs)+"}";webServer.send(200,"application/json",j);});
  webServer.on("/api/history/storage",HTTP_POST,[](){snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/api/history/storage");if(!privateRequest255())return;if(!maintenanceAllowed()){webServer.send(409,"application/json","{\"ok\":false}");return;}bool ok=false;if(webServer.arg("action")=="init"&&!historyMounted&&webServer.arg("confirm")=="FORMAT_HISTORY"){ok=LittleFS.begin(true);historyMounted=ok;historyState119=ok?"mounted":"explicit initialization failed";}else if(webServer.arg("action")=="save"&&historyMounted){historyLastAttempt=millis();ok=historySave();}webServer.send(ok?200:500,"application/json",ok?"{\"ok\":true}":"{\"ok\":false}");});
  webServer.on("/api/backup/extra",HTTP_POST,[](){if(!privateRequest255())return;if(webServer.arg("confirm")!="EXPORT_PRIVATE"||!maintenanceAllowed()){backupError281(409,"Контроллер занят");return;}BackupExtra116 b;backupExtraRead116(b);String s=backupExtraHex116(b);webServer.sendHeader("Cache-Control","no-store");if(s.length()!=sizeof(b)*2){backupError281(503,"Недостаточно памяти");return;}webServer.send(200,"text/plain",s);});
+ webServer.on("/api/backup/lights",HTTP_POST,[](){
+  if(!privateRequest255())return;
+  if(webServer.arg("confirm")!="EXPORT_PRIVATE"||!maintenanceAllowed()){backupError281(409,"Контроллер занят");return;}
+  webServer.sendHeader("Cache-Control","no-store");
+  webServer.send(200,"text/plain",CaseLight::encode(cydSignals.enclosure.snapshot()));
+ });
  webServer.on("/api/backup/cyd",HTTP_POST,[](){
   if(!privateRequest255())return;
   webServer.sendHeader("Cache-Control","no-store");
@@ -133,6 +148,10 @@ static void reliabilityRoutes(){
   if(safeRead281("preota-cyd",&cyd,sizeof(cyd)) && cyd.baseCrc==c->crc && cyd.settings.valid()){
     result+=F(",\"cyd18\":\"");result+=cyd.settings.encode();result+='"';
   }
+  CaseCheckpoint20 led={};
+  if(safeRead281("preota-case",&led,sizeof(led)) && led.baseCrc==c->crc && led.lights.valid()){
+    result+=F(",\"case20\":\"");result+=CaseLight::encode(led.lights);result+='"';
+  }
   CheckpointExtra117 e={};if(checkpointExtraRead117(c->crc,e)){String extra=backupExtraHex116(e.extra);if(extra.length()!=sizeof(e.extra)*2){backupError281(503,"Недостаточно памяти");return;}result+=F(",\"extra\":\"");result+=extra;result+='"';}result+='}';webServer.send(200,"application/json",result);
  });
  webServer.on("/api/backup/restore",HTTP_POST,[](){
@@ -147,6 +166,11 @@ static void reliabilityRoutes(){
   BackupExtra116 extra={},oldExtra={};bool hasExtra=webServer.hasArg("extra");if(hasExtra&&!backupExtraDecode116(webServer.arg("extra"),extra)){backupError281(400,"Несовместимые настройки TFT/GitHub");return;}
   CydBackup board={},previousBoard={};
   const bool hasBoard=webServer.hasArg("cyd18");
+  const bool hasLights=webServer.hasArg("case20");
+  Case20::Record lights{};
+  if(hasLights && (!hasBoard || !CaseLight::decode(webServer.arg("case20"),lights))){
+    backupError281(400,"Повреждён профиль подсветки");return;
+  }
   if(hasBoard&&!board.decode(webServer.arg("cyd18"),b.chip)){
     backupError281(400,"Повреждены настройки CYD");return;
   }
@@ -168,8 +192,10 @@ static void reliabilityRoutes(){
   if(ok&&restoreAppearance)ok=appearanceWrite257(appearance);if(ok&&all)ok=syncWifiMirrorFromEeprom();if(ok&&all)ok=syncIntegrations281(b);if(ok&&restoreExtra)ok=backupExtraWrite116(extra);
   const bool writeBoard=ok&&all&&hasBoard;
   if(writeBoard)ok=board.write(board.localTouchMask());
+  const bool writeLights=ok&&all&&hasLights;
+  if(writeLights)ok=CaseLight::persist(lights);
   if(!ok&&!all){bool rollback=true;if(restoreHa)rollback=haWrite281(old.ha)&&safeWrite281("ha",&old.ha,sizeof(old.ha));if(restoreTg){TgSettings previous={};memcpy(&previous,old.eeprom+TG_ADDR,sizeof(previous));EEPROM.put(TG_ADDR,previous);bool restored=persistEeprom()&&safeWrite281("tg",&previous,sizeof(previous));rollback=rollback&&restored;}webServer.send(500,"application/json",rollback?"{\"ok\":false,\"rollback\":true}":"{\"ok\":false,\"rollback\":false}");return;}
-  if(!ok){bool nvsRollback=writeBackupNvs(old);if(writeBoard)nvsRollback=previousBoard.write(board.localTouchMask())&&nvsRollback;if(restoreExtra)nvsRollback=backupExtraWrite116(oldExtra)&&nvsRollback;if(restoreAppearance)nvsRollback=appearanceWrite257(oldAppearance)&&nvsRollback;bool eepromRollback=writeBackupEeprom(old);if(eepromRollback)eepromRollback=syncWifiMirrorFromEeprom();bool mirrors=syncIntegrations281(old);webServer.send(500,"application/json",(nvsRollback&&eepromRollback&&mirrors)?"{\"ok\":false,\"rollback\":true}":"{\"ok\":false,\"rollback\":false}");return;}
+  if(!ok){bool nvsRollback=writeBackupNvs(old);if(writeLights)nvsRollback=CaseLight::persist(cydSignals.enclosure.snapshot())&&nvsRollback;if(writeBoard)nvsRollback=previousBoard.write(board.localTouchMask())&&nvsRollback;if(restoreExtra)nvsRollback=backupExtraWrite116(oldExtra)&&nvsRollback;if(restoreAppearance)nvsRollback=appearanceWrite257(oldAppearance)&&nvsRollback;bool eepromRollback=writeBackupEeprom(old);if(eepromRollback)eepromRollback=syncWifiMirrorFromEeprom();bool mirrors=syncIntegrations281(old);webServer.send(500,"application/json",(nvsRollback&&eepromRollback&&mirrors)?"{\"ok\":false,\"rollback\":true}":"{\"ok\":false,\"rollback\":false}");return;}
   webServer.send(200,"application/json","{\"ok\":true,\"restart\":true}");delay(500);ESP.restart();
  });
 }

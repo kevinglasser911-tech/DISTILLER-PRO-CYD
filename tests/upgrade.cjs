@@ -1,4 +1,4 @@
-// Feed the new catalog and app to the web clients actually shipped in CYD8–17.
+// Feed the new catalog and app to the web clients actually shipped in CYD8–19.
 const fs=require('node:fs'),vm=require('node:vm'),zlib=require('node:zlib');
 const assert=require('node:assert/strict');
 const dir='docs/install/';
@@ -24,4 +24,4 @@ async function test(n){
  assert.equal((await ctx.inspectOtaFile()).version,manifest.version);
  console.log(installed,'accepts',manifest.version);
 }
-(async()=>{for(let n=8;n<=18;n++)await test(n)})().catch(err=>{console.error(err);process.exitCode=1;});
+(async()=>{for(let n=8;n<=19;n++)await test(n)})().catch(err=>{console.error(err);process.exitCode=1;});

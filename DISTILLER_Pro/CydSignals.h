@@ -322,7 +322,7 @@ struct CydSignals {
     return elapsed>=(mode==3?3000:mode==4?15000:mode==5?30000:mode==6?60000:300000);
   }
   void sendState(){
-    String state=String("{\"case19\":")+String(enclosure.setting)+",\"config\":"+String(config())+",\"options\":"+String(options)+",\"audio\":"+(player?"true":"false")+",\"audioStatus\":"+String(audioStatus.load())+"}";
+    String state=String("{")+enclosure.state()+",\"config\":"+String(config())+",\"options\":"+String(options)+",\"audio\":"+(player?"true":"false")+",\"audioStatus\":"+String(audioStatus.load())+"}";
     webServer.sendHeader("Cache-Control","no-store");
     webServer.send(200,"application/json",state);
   }
@@ -356,6 +356,7 @@ struct CydSignals {
           webServer.send(500,"text/plain; charset=utf-8","Ошибка записи настроек");
           return;
         }
+        enclosure.feedback=Case20::Saved;
         if(page==PAGE_SIGNALS && !screenBlanked && edit<0)draw();
       }else if(action=="sound" || action=="light" || action=="silence"){
         if(currentTopAlertState()!=0 || (action!="light" && !player)){
@@ -403,10 +404,10 @@ struct CydSignals {
     if(effect==TEST_RGB)light=preview==6?(age<1500?1U<<(age/500):0):lamp(preview,age, testOptions,testPalette);
     if(effect==PRESS && (flags&FLASH) && age<(((options>>25)&3)?450:85))light=lamp(4,age,options,palette);
     if(effect==ACCEPT && (flags&SUCCESS) && age<(((options>>27)&3)?450:270))light=lamp(5,age,options,palette);
-    rgb((enclosure.setting>>8)==0?light:0);
+    rgb(enclosure.onboard(light,level,now));
     const bool fx=effect==TEST_RGB||(effect==PRESS&&(flags&FLASH)&&age<(((options>>25)&3)?450:85))||
       (effect==ACCEPT&&(flags&SUCCESS)&&age<(((options>>27)&3)?450:270));
-    enclosure.frame(now,level,light,fx,flags&STATUS,flags&EVENTS);
+    enclosure.frame(now,level,light,fx,flags&STATUS,flags&EVENTS,requested&&effect==PRESS,requested&&effect==ACCEPT,effect==TEST_RGB);
     bool enabled=level==2?(flags&ALARM):level==1&&(flags&WARN);
     if(enabled){
       int mode=(options>>(level==2?7:4))&7;

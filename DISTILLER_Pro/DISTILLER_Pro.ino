@@ -74,7 +74,7 @@ static void healthCpuSample(){
 static void healthCpuBegin(){healthCpuSample();}
 static int healthCpuValue(){return healthCpuPercent;}
 
-#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD19"
+#define DISTILLER_FIRMWARE_VERSION "V1.1.36-CYD20"
 #define DISTILLER_DEVICE_MODEL "ESP32-2432S028R"
 
 // ESP32-2432S028R: explicit GPIO mapping; avoid boot straps 2/8/9.
@@ -176,7 +176,9 @@ static const char* resetText117(uint8_t code){switch(code){case ESP_RST_POWERON:
 static bool onlineOtaWriting=false; // main-loop flag: only installation locks editing
 static uint32_t recoveryStage=0;
 static uint32_t recoveryRetryAt=0;
-static uint32_t bootStableAt=0;
+static uint32_t bootStableAt=0, startupAt=0;
+static uint16_t startupCheck=UINT16_MAX;
+static bool historyFallback=false,archiveFallback=false;
 static void bootStage(uint32_t stage,const char* label){
   bootTraceMagic=BOOT_TRACE_MAGIC;bootTraceStage=stage;
   Serial.printf("BOOT %lu: %s; heap=%lu\n",(unsigned long)stage,label,(unsigned long)ESP.getFreeHeap());
@@ -383,6 +385,14 @@ bool shownChannel1 = false;
 bool shownChannel2 = false;
 int8_t shownState[3] = {-1,-1,-1};
 static bool shownStale112[3]={};
+static uint8_t shownAdvice[3]={},smartFlags107[3]={},smartEtaMin[3]={};
+// Advice is visible only in the normal state. Higher priority text, colour
+// and real temperature alarms are always controlled by channelUiState.
+static uint8_t sensorAdvice(uint8_t ch,uint8_t state){
+  if(state!=1)return 0;
+  const uint8_t f=smartFlags107[ch];
+  return (f&2)?201:(f&4)?202:(f&1)?203:smartEtaMin[ch];
+}
 char shownNames[3][25] = {{0},{0},{0}};
 unsigned long lastDisplay = 0;
 unsigned long shownTimerSecond = 0xFFFFFFFFUL;
@@ -1611,31 +1621,41 @@ void drawChannelValue(CardBox b,uint8_t ch){
   const char *status=state==3?"АВАРИЯ":state==2?"ВНИМАНИЕ":state==1?"НОРМА":state==5?(channelMonitored(ch)?"ОЖИДАНИЕ":"РЕЗЕРВ"):state==4?"СБОЙ ЧТЕНИЯ":"НЕТ СВЯЗИ";
   const bool stale=channelMonitored(ch)&&sensorLink112[ch].hasGood&&(!valid||sensorLink112[ch].stale);
   if(stale&&state==4&&channelAlarmSample(ch))status="СТАРЫЕ ДАННЫЕ";
+  const uint8_t advice=sensorAdvice(ch,state);
+  char eta[32];
+  if(advice==201)status="СКАЧОК";
+  else if(advice==202)status="БЕЗ ИЗМ.";
+  else if(advice==203)status="СБОИ";
+  else if(advice){
+    snprintf(eta,sizeof(eta),"ПРЕД ~%u мин",(unsigned)advice);
+    status=eta;
+  }
+  const uint16_t statusColor=advice>120?uiColor(ORANGE):uiSeverity(state);
   char val[22];formatTftTemperature130(ch,val,sizeof(val));
   if(screenCfg.layout==2){
     bg=uiBg();
     if(horizontalTftCards()){
       tft.fillRect(b.x+5,b.y+21,128,b.h-23,bg);
       tft.fillRect(b.x+138,b.y+3,b.w-144,b.h-5,bg);
-      uiLabel(b.x+8,b.y+b.h-5,122,status,valid?uiSeverity(state):uiMuted(),bg);
+      uiLabel(b.x+8,b.y+b.h-5,122,status,valid?statusColor:uiMuted(),bg);
       drawTftNumber(val,b.x+138,b.y+3,b.w-144,b.h-5,valid?color:uiMuted(),bg);
     }else{
       tft.fillRect(b.x+5,b.y+24,b.w-10,b.h-26,bg);
       drawTftNumber(val,b.x+7,b.y+25,b.w-14,b.h-55,valid?color:uiMuted(),bg);
-      uiLabel(b.x+8,b.y+b.h-9,b.w-16,status,valid?uiSeverity(state):uiMuted(),bg);
+      uiLabel(b.x+8,b.y+b.h-9,b.w-16,status,valid?statusColor:uiMuted(),bg);
     }
     return;
   }
   if(horizontalTftCards()){
     tft.fillRect(b.x+9,b.y+26,134,b.h-29,bg);
     tft.fillRect(b.x+146,b.y+8,b.w-155,b.h-15,bg);
-    uiLabel(b.x+10,b.y+b.h-5,132,status,valid?uiSeverity(state):uiMuted(),bg);
+    uiLabel(b.x+10,b.y+b.h-5,132,status,valid?statusColor:uiMuted(),bg);
     drawTftNumber(val,b.x+146,b.y+8,b.w-155,b.h-15,valid?color:uiMuted(),bg);
     return;
   }
   tft.fillRect(b.x+3,b.y+34,b.w-6,b.h-41,bg);
   drawTftNumber(val,b.x+8,b.y+34,b.w-16,b.h-80,valid?color:uiMuted(),bg);
-  uiLabel(b.x+9,b.y+b.h-32,b.w-18,status,state==5?uiMuted():uiSeverity(state),bg);
+  uiLabel(b.x+9,b.y+b.h-32,b.w-18,status,state==5?uiMuted():statusColor,bg);
   int bw=b.w-20;
   tft.fillRoundRect(b.x+10,b.y+b.h-15,bw,4,2,uiBorder());
   if(valid){
@@ -1714,8 +1734,9 @@ void updateMainDisplay(){
     float val=channelTemperature(ch);
     float *shown=ch==0?&shownTemp1:ch==1?&shownTemp2:&shownTemp3;
     bool stale=channelMonitored(ch)&&sensorLink112[ch].hasGood&&(sensorLink112[ch].stale||!channelReadOk(ch));
-    if(fontChanged || shownState[i]!=st || shownStale112[i]!=stale || ((st>=1&&st<=3)&&fabs(val-*shown)>=0.1f)){
-      drawChannelValue(visibleCards[i],ch);shownState[i]=st;shownStale112[i]=stale;*shown=val;
+    const uint8_t advice=sensorAdvice(ch,st);
+    if(fontChanged || shownAdvice[i]!=advice || shownState[i]!=st || shownStale112[i]!=stale || ((st>=1&&st<=3)&&fabs(val-*shown)>=0.1f)){
+      drawChannelValue(visibleCards[i],ch);shownAdvice[i]=advice;shownState[i]=st;shownStale112[i]=stale;*shown=val;
     }
   }
 }
@@ -1749,7 +1770,7 @@ static void refreshMenuAlert(){
 #define MENU_COUNT 8
 #define SUBMENU_VISIBLE 5
 const char *menuShortLabels[MENU_COUNT]={"НА ГЛАВНУЮ","ДАТЧИКИ","ПРОЦЕСС","СЕТЬ","ДИСПЛЕЙ","БАТАРЕЯ","СИСТЕМА","СИГНАЛЫ"};
-const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD19","Звук и свет"};
+const char *menuDescriptions[MENU_COUNT]={"Мониторинг","Каналы и пороги","Режим и время","Wi-Fi","Вид экрана","Заряд","CYD20","Звук и свет"};
 const char *processLabels[3]={"РЕЖИМ АППАРАТА","СБРОС ТАЙМЕРА","НАЗАД"};
 const char *networkLabels[4]={"ДОМАШНЯЯ СЕТЬ","ТОЧКА ДОСТУПА","IP-АДРЕС","НАЗАД"};
 const char *systemLabels[4]={"ВЕРСИЯ ПРОШИВКИ","ДИАГНОСТИКА","ПЕРЕЗАГРУЗКА","НАЗАД"};
@@ -2908,13 +2929,11 @@ String buildBatteryJson(bool history) {
 }
 
 static float smartRate[3]={NAN,NAN,NAN};
-static uint8_t smartState[3]={0,0,0};
+
 static uint8_t liveSensorState(uint8_t i){
   return !channelMonitored(i)?0:channelReadOk(i)?2:sensorStarting(i)?3:1;
 }
-static uint8_t smartFlags107[3]={};
 static uint16_t smartBad107[3]={},smartEpisodes107[3]={},smartJumps107[3]={};
-static uint8_t smartMode107=0;
 static bool archiveFailed256=false;static uint32_t archiveSeq256=0;
 String buildStatusJson() {
   // Measure before allocating the response. A status request should not count
@@ -2929,35 +2948,42 @@ String buildStatusJson() {
 
   String json;
   json.reserve(2500);
-  json += F("{\"displaySensorCount\":"); json += String(displaySensorCount);
-  json += F(",\"displayPrimaryChannel\":"); json += String(displayPrimaryChannel);
-  json += F(",\"uptime\":"); json += String(millis()/1000UL);
-  json += F(",\"configEpoch\":"); json += String(configEpoch);
-  json += F(",\"settingsRevision\":");json += String(settingsRevision);
-  json += F(",\"bootState\":");json+=String(rollbackState117);
+  json += F("{\"displaySensorCount\":"); json += displaySensorCount;
+  json += F(",\"displayPrimaryChannel\":"); json += displayPrimaryChannel;
+  json += F(",\"uptime\":"); json += millis()/1000UL;
+  json += F(",\"configEpoch\":"); json += configEpoch;
+  json += F(",\"settingsRevision\":");json += settingsRevision;
+  json += F(",\"bootState\":");json+=rollbackState117;
+  json += F(",\"startupCheck\":");if(startupCheck==UINT16_MAX)json+=F("null");else json+=startupCheck;
+  json += F(",\"smartEtaMin\":[");
+  for(uint8_t i=0;i<3;i++){
+    if(i)json+=',';
+    if(channelReadOk(i)&&smartEtaMin[i])json+=unsigned(smartEtaMin[i]);else json+=F("null");
+  }
+  json+=']';
   json += F(",\"smartReady\":"); json += channelsReady()?F("true"):F("false");
   json += F(",\"smartRate\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';if(channelReadOk(i)&&isfinite(smartRate[i]))json+=String(smartRate[i],2);else json+=F("null");} json+=']';
-  json += F(",\"smartState\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(liveSensorState(i));} json+=']';
-  json += F(",\"smartFlags\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartFlags107[i]);} json+=']';
-  json += F(",\"smartBad\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartBad107[i]);} json+=']';
-  json += F(",\"smartEpisodes\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartEpisodes107[i]);} json+=']';
-  json += F(",\"smartJumps\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=String(smartJumps107[i]);} json+=']';
-  json += F(",\"smartActive\":");json+=smartMode107?F("true"):F("false");
+  json += F(",\"smartState\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=liveSensorState(i);} json+=']';
+  json += F(",\"smartFlags\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=smartFlags107[i];} json+=']';
+  json += F(",\"smartBad\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=smartBad107[i];} json+=']';
+  json += F(",\"smartEpisodes\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=smartEpisodes107[i];} json+=']';
+  json += F(",\"smartJumps\":["); for(uint8_t i=0;i<3;i++){if(i)json+=',';json+=smartJumps107[i];} json+=']';
+  json += F(",\"smartActive\":");json+=cfg.processMode?F("true"):F("false");
   const time_t clockNow125=time(nullptr);
   json += F(",\"clockSynced\":"); json+=clockNow125>1700000000?F("true"):F("false");
-  json += F(",\"clockEpoch\":"); if(clockNow125>=1700000000)json+=String((unsigned long)clockNow125);else json+=F("null");
-  json += F(",\"sampleAt\":"); json += String(millis());
+  json += F(",\"clockEpoch\":"); if(clockNow125>=1700000000)json+=(unsigned long)clockNow125;else json+=F("null");
+  json += F(",\"sampleAt\":"); json += millis();
   const int cpuHealth=healthCpuValue();
-  json += F(",\"cpuLoad\":");if(cpuHealth>=0)json+=String(cpuHealth);else json+=F("null");
+  json += F(",\"cpuLoad\":");if(cpuHealth>=0)json+=cpuHealth;else json+=F("null");
   json += F(",\"panelIp\":\"");json+=homeWifiConnectedNow()?WiFi.localIP().toString():wifiAPEnabled?WiFi.softAPIP().toString():String("");json+='"';
   json += F(",\"heapFree\":"); json += statusHeapFree;
   json += F(",\"heapTotal\":"); json += statusHeapTotal;
   json += F(",\"telegramBusy\":"); json += tgBusy?F("true"):F("false");
-  json += F(",\"wifiRssi\":"); if(homeWifiConnectedNow()) json += String(WiFi.RSSI()); else json += F("null");
+  json += F(",\"wifiRssi\":"); if(homeWifiConnectedNow()) json += WiFi.RSSI(); else json += F("null");
   json += F(",\"wifiApEnabled\":"); json += wifiAPEnabled?F("true"):F("false");
   json += F(",\"ramLimited117\":");json+=ram117.limited?F("true"):F("false");
   json += F(",\"otaRamActive\":"); json += (onlineOtaBusy||otaStarted||otaSeen||otaRebootAt)?F("true"):F("false");
-  json += F(",\"loopGapMax\":"); json += String(loopMaxGapMs);
+  json += F(",\"loopGapMax\":"); json += loopMaxGapMs;
   json += F(",\"loopSlowRecent\":"); json += loopSlowRecent282()?F("true"):F("false");
   json += F(",\"tftBlanked\":"); json += screenBlanked?F("true"):F("false");
   json += F(",\"tftDimmed\":"); json += screenAutoDim?F("true"):F("false");
@@ -2972,7 +2998,7 @@ String buildStatusJson() {
     bool found = channelFound(i);
     float warning = *channelWarningPtr(i);
     float alarm = *channelAlarmPtr(i);
-    json += F("{\"channel\":");json += String(i+1);
+    json += F("{\"channel\":");json += i+1;
     json += F(",\"rom\":\""); json += addressToString(i==0?cfg.address1:i==1?cfg.address2:sensor3Cfg.address);
     json += F("\",\"name\":\"");
     json += jsonEscape(name);
@@ -2989,7 +3015,7 @@ String buildStatusJson() {
     else json += F("null");
     json += F(",\"lastTemperature\":"); if(sensorLink112[i].hasGood&&channelMonitored(i))json+=String(value,1);else json+=F("null");
     json += F(",\"stale\":");json+=(sensorLink112[i].hasGood&&(sensorLink112[i].stale||!channelReadOk(i)))?F("true"):F("false");
-    json += F(",\"lastGoodAgeMs\":");if(sensorLink112[i].hasGood)json+=String(millis()-sensorLink112[i].lastGood);else json+=F("null");
+    json += F(",\"lastGoodAgeMs\":");if(sensorLink112[i].hasGood)json+=millis()-sensorLink112[i].lastGood;else json+=F("null");
     json += F(",\"warning\":");
     json += String(warning, 1);
     json += F(",\"alarm\":");
@@ -3273,6 +3299,7 @@ String buildDiagnosticsJson() {
   j += F("{\"firmwareVersion\":\""); j += F(DISTILLER_FIRMWARE_VERSION);
   j += F("\",\"buildDate\":\""); j += F(__DATE__); j += F(" "); j += F(__TIME__);
   j += F("\",\"deviceModel\":\""); j += F(DISTILLER_DEVICE_MODEL); j += F("\",\"uptime\":"); j += String(millis()/1000UL);
+  j += F(",\"startupCheck\":");if(startupCheck==UINT16_MAX)j+=F("null");else j+=startupCheck;
   j += F(",\"battery\":");appendBatteryJson119(j,false);
   j += F(",\"haStatus\":");j+=String(haCurrentStatus());
   j += F(",\"telegramMode\":");j+=String(tg.mode);
@@ -3620,6 +3647,7 @@ void handleSettingsPost() {
   if(settingsWriteFailures!=writeFailuresBefore){cfg=oldCfg;sensor3Cfg=oldSensor3;webUpdateIntervalMs=oldInterval;displaySensorCount=oldCount;displayPrimaryChannel=oldPrimary;batteryCfg=batteryOld;eepromBatch=true;saveSettings();saveSensor3Settings();saveWebPrefs();saveApPrefs();if(changesBattery){saveBatteryPrefs();EEPROM.put(BATTERY_CAL_DATE_ADDR,oldDate);}const bool rolledBack=finishEepromBatch();webServer.send(500,"application/json; charset=utf-8",rolledBack?"{\"ok\":false,\"error\":\"Ошибка записи. Прежние параметры восстановлены\"}":"{\"ok\":false,\"error\":\"Ошибка записи и отката Flash. Проверьте устройство\"}");return;}
   if(oldMode!=cfg.processMode)updateProcessTimer();
   if(changesBattery){if(batteryCfg.calibration!=batteryOld.calibration){resetBatteryHistory271();batCalibrationAt271=0;}++batteryRevision;resetBatteryMeasurements();}
+  cydSignals.enclosure.feedback=Case20::Saved;
   addWebEvent("Настройки датчиков и калибровка сохранены", 0);
   if(page==PAGE_MAIN && !screenBlanked){drawMainStatic();updateMainDisplay();}
   webServer.send(200, "application/json", "{\"ok\":true}");
@@ -3709,7 +3737,7 @@ void handleSensorAssignPost(){
   if(action=="bind"){
     if(c==0){sensor1Found=false;temp1=DEVICE_DISCONNECTED_C;lastValidRead1=0;}else if(c==1){sensor2Found=false;temp2=DEVICE_DISCONNECTED_C;lastValidRead2=0;}else{sensor3Found=false;temp3=DEVICE_DISCONNECTED_C;lastValidRead3=0;}
     sensorReadOk[c]=false;sensorReadFailures[c]=0;sensorLink112[c]=SensorLink112();sensorMissingScans[c]=0;
-    sensorSampleValid110[c]=false;smartRate[c]=NAN;
+    sensorSampleValid110[c]=false;smartRate[c]=NAN;smartEtaMin[c]=smartFlags107[c]=0;
     sensors.setResolution(sensorRom(c),12);sensorScanRequested=true;sensorGraceUntil[c]=millis()+5000UL;
   }
   addWebEvent("Контроль датчика изменён",0);
@@ -3963,7 +3991,13 @@ document.getElementById('retry').onclick=async function(){
 };</script></html>)REC"));
   });
   webServer.on("/health",HTTP_GET,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/health");
-    String msg="Recovery; boot stage=";msg+=String(recoveryStage);msg+="; heap=";msg+=String(ESP.getFreeHeap());
+    static const char* const stages[]={"проверка радио","точка доступа","настройки и хранилище","сеть и панель",
+      "уведомления","шины SPI и АЦП","дисплей","датчики","сенсорный экран","отрисовка","первые секунды работы"};
+    String msg="Этап запуска — ";
+    msg+=recoveryStage<11?stages[recoveryStage]:"неизвестен";
+    msg+=". Код этапа ";msg+=recoveryStage;
+    msg+=". Причина перезапуска — ";msg+=resetText117(resetCode117);
+    msg+=". Свободно байт ";msg+=ESP.getFreeHeap();
     webServer.send(200,"text/plain; charset=utf-8",msg);
   });
   webServer.on("/recovery/retry",HTTP_POST,[](){ snprintf(loopCurrentHttpUri,sizeof(loopCurrentHttpUri),"%s","/recovery/retry");
@@ -4363,6 +4397,30 @@ void handleWebServer() {
 // ============================================================
 // SETUP / LOOP
 // ============================================================
+// One read-only snapshot after the sensor grace period. This is separate
+// from OTA confirmation. Neither a home router nor a sensor is mandatory.
+static void startupTick(){
+  if(startupCheck!=UINT16_MAX || uint32_t(millis()-startupAt)<10000U)return;
+  uint16_t issues=0;
+  if(!settingsStorageReady || settingsWriteFailures || eepromBatch)issues|=1;
+  if(!webServerStarted || (!wifiAPEnabled && !homeWifiConnectedNow()))issues|=2;
+  if(!historyMounted || historyWriteFailed)issues|=4;
+  if(archiveFailed256)issues|=8;
+  if(historyFallback)issues|=16;
+  if(archiveFallback)issues|=32;
+  if(cydSignals.audioStatus.load()>=CydSignals::DAC_ERROR)issues|=64;
+  if(ram117.limited)issues|=128;
+  for(uint8_t i=0;i<3;i++)
+    if(channelMonitored(i) && !channelReadOk(i))issues|=(256U<<i);
+  startupCheck=issues;
+  if(!issues)addWebEvent("Самопроверка при запуске пройдена",0);
+  else {
+    if(issues&16)addWebEvent("История загружена из уцелевшей копии",1);
+    if(issues&32)addWebEvent("Журнал загружен из уцелевшей копии",1);
+    if(issues & ~48U)addWebEvent("При запуске есть замечания. Откройте умную диагностику",1);
+  }
+}
+
 void setup() {
   CydSignals::quiet();
   healthCpuBegin();
@@ -4421,7 +4479,9 @@ void setup() {
   sensors.setWaitForConversion(false);
   scanSensors();
   for(uint8_t c=0;c<3;c++)sensorGraceUntil[c]=millis()+5000UL;
-  addWebEvent("Контроллер запущен",0);
+  if(crash)addWebEvent("Запуск после сбоя. Проверьте журнал и показания датчиков",1);
+  else if(reset==ESP_RST_BROWNOUT)addWebEvent("Запуск после просадки напряжения. Проверьте питание",1);
+  else addWebEvent("Контроллер запущен",0);
   tgEnqueue(5,255,"Контроллер запущен");
   bootStage(8,"Touch init");
   pinMode(21,OUTPUT); digitalWrite(21,HIGH); touchBus.begin(25,39,32,33); panel.begin(touchBus); panel.setRotation(1);
@@ -4433,7 +4493,7 @@ void setup() {
   cydCal.begin();
   otaBootStart();
   bootStage(10,"Setup complete; web server ready");
-  bootStableAt=millis();
+  startupAt=bootStableAt=millis();
   radioReport("setup complete");
   radioReportAt=millis();
 }
@@ -4484,7 +4544,7 @@ void loop() {
 
   sectionStarted = millis();
   sampleWebTelemetry();
-  if(!onlineOtaBusy)smartTick256();
+  if(!onlineOtaBusy){smartTick256();startupTick();}
   if(!onlineOtaBusy)haPause116.store(otaStarted||otaSeen||otaRebootAt);
   ram117.tick(millis(),ESP.getFreeHeap(),ESP.getMaxAllocHeap());
   haTick();
@@ -4580,7 +4640,6 @@ void loop() {
   snprintf(loopPrevHttpUri,sizeof(loopPrevHttpUri),"%s",loopCurrentHttpUri);
   delay(1);
 }
-
 
 
 
